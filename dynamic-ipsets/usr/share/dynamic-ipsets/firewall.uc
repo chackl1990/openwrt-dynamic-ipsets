@@ -1,0 +1,90 @@
+import { popen } from 'fs';
+import { referenced } from './model.uc';
+
+export function reconcile(db, groups) {
+	let existing = {}, names = {}, refs = [], owned = {}, targets = {};
+	db.foreach('firewall', null, s => {
+		let sid = s['.name'];
+		existing[sid] = s;
+		if (s.ipset) push(refs, s);
+		if (s['.type'] != 'ipset') return;
+		names[s.name] = (names[s.name] || 0) + 1;
+		let m = match(s.name, /^([a-z][a-z0-9_]{0,20})_v([46])_dyn$/);
+		if (m && sid == 'dips_' + s.name && s.comment == m[1] + ' [dyn]')
+			owned[s.name] = sid;
+	});
+
+	let changed = false, removed = [];
+	for (let key, group in groups) {
+		group.names = [];
+		for (let family in [4, 6]) {
+			let name = key + '_v' + family + '_dyn', sid = 'dips_' + name;
+			if ((existing[sid] && !owned[name]) || names[name] > (owned[name] ? 1 : 0)) {
+				group.error = 'Firewall name conflict: ' + name;
+				continue;
+			}
+			if (!owned[name]) {
+				if (!db.set('firewall', sid, 'ipset') ||
+				    !db.set('firewall', sid, 'name', name) ||
+				    !db.set('firewall', sid, 'comment', key + ' [dyn]') ||
+				    !db.set('firewall', sid, 'family', 'ipv' + family) ||
+				    !db.set('firewall', sid, 'match', ['src_net']))
+					die('Could not create ' + name);
+				changed = true;
+			}
+			targets[name] = { group, family };
+			push(group.names, name);
+		}
+	}
+	for (let name, sid in owned) {
+		if (targets[name] || names[name] != 1) continue;
+		if (length(filter(refs, s => referenced(s, name)))) {
+			// A direct UCI deletion bypassed the LuCI guard. Retain an empty set.
+			targets[name] = {};
+			warn('Keeping referenced set ' + name + ' empty\n');
+		} else {
+			push(removed, name);
+			if (!db.delete('firewall', sid)) die('Cannot remove ' + name);
+			changed = true;
+		}
+	}
+	if (changed && !db.commit('firewall')) die('Firewall commit failed');
+	return { changed, targets, removed };
+}
+
+export function members(target) {
+	let g = target.group, values = {};
+	if (g && g.enabled && !g.error) {
+		for (let e in g.entries)
+			if (e.family == target.family) values[e.value] = true;
+		for (let q in g.queries)
+			if (q.family == target.family)
+				for (let addr in q.addresses) values[addr] = true;
+	}
+	return sort(keys(values));
+}
+
+function apply(batch) {
+	let p = popen('nft -f -', 'w');
+	if (!p) return false;
+	let written = p.write(batch);
+	return p.close() == 0 && written == length(batch);
+}
+
+export function sync(name, target, check) {
+	let values = members(target), data = join(', ', values);
+	let set = 'inet fw4 ' + name;
+	if (target.last === data) {
+		if (!check) return;
+		let p = popen('nft list set ' + set + ' 2>/dev/null');
+		let output = p?.read('all');
+		if (p?.close() == 0 && !!match(output, /elements\s*=/) == !!length(values))
+			return;
+	}
+	let flush = 'flush set ' + set + '\n';
+	let batch = flush + (data ? 'add element ' + set + ' { ' + data + ' }\n' : '');
+	target.ok = apply(batch);
+	target.count = target.ok ? length(values) : 0;
+	target.last = target.ok ? data : null;
+	if (!target.ok && data) apply(flush);
+}

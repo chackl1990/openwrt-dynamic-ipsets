@@ -1,0 +1,14 @@
+{
+  "luci-app-dynamic-ipsets": {
+    "description": "Manage dynamic source address sets",
+    "read": {
+      "uci": [ "dynamic_ipsets", "firewall" ],
+      "ubus": { "file": [ "read" ] },
+      "file": {
+        "/var/run/dynamic-ipsets/status.json": [ "read" ],
+        "/tmp/run/dynamic-ipsets/status.json": [ "read" ]
+      }
+    },
+    "write": { "uci": [ "dynamic_ipsets" ] }
+  }
+}

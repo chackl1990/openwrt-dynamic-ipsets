@@ -1,0 +1,95 @@
+"""Run the daemon against two loopback resolvers and a recording nft stub."""
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+
+primary = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+backup = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+primary.bind(('127.0.0.1', 0))
+port = primary.getsockname()[1]
+backup.bind(('127.0.0.2', port))
+requests = []
+mode = 'success'
+
+
+def answer(sock):
+    while True:
+        data, peer = sock.recvfrom(4096)
+        question = data[12:-11]
+        kind = question[-3]
+        requests.append((sock, kind, mode, time.monotonic()))
+        if mode == 'silent' and sock == primary:
+            continue
+        records = []
+        addresses = ['192.0.2.1', '192.0.2.2'] if kind == 1 else ['2001:db8::1']
+        if sock == backup:
+            addresses = ['192.0.2.9'] if kind == 1 else ['2001:db8::9']
+        for ip in addresses:
+            raw = socket.inet_pton(socket.AF_INET if kind == 1 else socket.AF_INET6, ip)
+            records.append(struct.pack('!HHHIH', 0xc00c, kind, 1, 1, len(raw)) + raw)
+        if mode == 'negative':
+            records = []
+        hdr = struct.pack('!HHHHH', 0x8180 if records else 0x8183, 1, len(records), 0, 0)
+        sock.sendto(data[:2] + hdr + question + b''.join(records), peer)
+
+
+for server in [primary, backup]:
+    threading.Thread(target=answer, args=(server,), daemon=True).start()
+
+
+def until(condition, seconds=6):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        assert proc.poll() is None
+        if condition():
+            return
+        time.sleep(0.05)
+    raise AssertionError((requests, log(), status.read_text()))
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / 'run').mkdir()
+    status = root / 'run/status.json'
+    for f in Path('dynamic-ipsets/usr/share/dynamic-ipsets').glob('*.uc'):
+        text = f.read_text().replace('/etc/config', tmp).replace('/var/run/dynamic-ipsets', tmp + '/run')
+        (root / f.name).write_text(text.replace('server, 53,', f'server, {port},'))
+    (root / 'firewall').write_text('config defaults\n')
+    (root / 'dynamic_ipsets').write_text("""config settings 'global'
+ option backup '127.0.0.2'
+ option timeout '1'
+ option retry '1'
+ option grace '2'
+config set 'test'
+ list entry 'any.dyndns.example'
+""")
+    for name, cmd in [('nft', 'if [ "$1" = list ]; then echo "elements ="; else cat >> batch; fi'),
+                      ('fw4', 'exit 0')]:
+        (root / name).write_text('#!/bin/sh\n' + cmd + '\n')
+        (root / name).chmod(0o755)
+    (root / 'batch').touch()
+    log = (root / 'batch').read_text
+    proc = subprocess.Popen([shutil.which('ucode'), 'main.uc'], cwd=root,
+                            env=dict(os.environ, PATH=tmp + ':' + os.environ['PATH']))
+    try:
+        until(lambda: '192.0.2.1, 192.0.2.2' in log() and '2001:db8::1' in log())
+        until(lambda: len(requests) >= 4)
+        assert 0.9 <= requests[2][3] - requests[0][3] < 2
+        mode = 'negative'
+        until(lambda: any(q['error'] for q in json.loads(status.read_text())['sets']['test']['dns']))
+        assert '192.0.2.1' in log().split('flush set inet fw4 test_v4_dyn')[-1]
+        until(lambda: '192.0.2.1' not in log().split('flush set inet fw4 test_v4_dyn')[-1])
+        assert all(r[0] == primary for r in requests)
+        mode = 'silent'
+        until(lambda: '192.0.2.9' in log() and '2001:db8::9' in log())
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+print('Dual-stack DNS, TTL, negative response, stale expiry and backup passed')

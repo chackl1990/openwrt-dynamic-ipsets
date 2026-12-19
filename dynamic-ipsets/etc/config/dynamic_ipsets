@@ -1,0 +1,7 @@
+config settings 'global'
+	option primary '127.0.0.1'
+	option backup '1.1.1.1'
+	option timeout '5'
+	option retry '60'
+	option grace '3600'
+	option mode 'ttl'
