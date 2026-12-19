@@ -1,28 +1,59 @@
 # Dynamic IP Sets for OpenWrt
 
-English LuCI app and procd service for OpenWrt 25.12+ with firewall4. Each logical set supplies two source address sets in the existing **Use ipset** selector. The app does not patch LuCI or create port forwards.
+**Restrict a port forward to trusted source IPs, even when those IPs change.** This LuCI app for OpenWrt 25.12+ uses DynDNS names to maintain a source IP allowlist (whitelist) for firewall4.
 
-## Install
+For example, you want to reach a service at home from your office. Your office ISP changes your public IP periodically. Point a DynDNS name such as `office.example.net` at the **office's public IP** and add that name to a set on your home router. When the DNS record changes, the router updates the allowed sources automatically. The port forward and its destination stay the same.
 
-Download both noarch APKs and SHA256SUMS from the same GitHub Actions artifact or local build. Back up your router and use a local management connection for the first test. Copy the three files to a dedicated directory on the router, then run there:
+The app reads DNS records. Your remote network needs its own DynDNS updater. Anyone sharing an allowed public IP can pass the source check, so keep authentication enabled on the forwarded service.
+
+## Install over SSH
+
+[Download the v1.0.0 ZIP](https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/download/v1.0.0/dynamic-ipsets-1.0.0-r2.zip) · [All release files](https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/tag/v1.0.0)
+
+The stable release uses the same `1.0.0-r2` packages as RC2. If you already run RC2, no reinstall is needed. The service and port forwarding were confirmed working on OpenWrt 25.12.6.
+
+Back up your router and use a local connection. The APKs are unsigned. Only install files from a trusted source. The checksums verify the transfer. The router needs access to its OpenWrt package feeds for missing dependencies such as `ucode-mod-socket`.
+
+**Option 1 — from your computer, including download.** Use a POSIX shell with GitHub CLI (`gh`), tar and SSH. For a private repository, sign in with `gh auth login` on your computer first. Replace `192.168.1.1` with your router address. GitHub credentials stay on your computer.
 
 ```sh
-sha256sum -c SHA256SUMS &&
-apk add --allow-untrusted ./dynamic-ipsets-*.apk ./luci-app-dynamic-ipsets-*.apk
+(d=$(mktemp -d) && cd "$d" && gh release download v1.0.0 -R chackl1990/openwrt-dynamic-ipsets -p '*.apk' -p SHA256SUMS && tar -cf - *.apk SHA256SUMS | ssh root@192.168.1.1 'd=$(mktemp -d) && cd "$d" && tar -xf - && sha256sum -c SHA256SUMS && apk add --allow-untrusted ./dynamic-ipsets-1.0.0-r2.apk ./luci-app-dynamic-ipsets-1.0.0-r2.apk')
 ```
 
-These local packages are unsigned. Only install artifacts from a trusted source. Checksums check the transfer, not the identity of the builder. The router needs access to its matching OpenWrt package feeds for missing dependencies, particularly **ucode-mod-socket**. The app uses ucode, UCI, fs, socket, nftables, rpcd-mod-file and LuCI. No Lua, Python, dig or cron is needed on the router.
+**Option 2 — in an SSH session on the router.** Extract the ZIP on your computer and copy both APKs and `SHA256SUMS` to `/tmp/dynamic-ipsets-install/` on the router. Then paste this line:
 
-Sign back in to LuCI or refresh the page after installation. The init script is enabled and started automatically.
+```sh
+cd /tmp/dynamic-ipsets-install && sha256sum -c SHA256SUMS && apk add --allow-untrusted ./dynamic-ipsets-1.0.0-r2.apk ./luci-app-dynamic-ipsets-1.0.0-r2.apk
+```
 
-## Use
+The service starts automatically. Refresh LuCI or sign out and back in if the menu entry is missing.
 
-1. Open **Network → Dynamic IP Sets**. Create a set such as `home` (1–21 lowercase ASCII letters, digits or underscores, starting with a letter). Enter a description if desired. Add one value per row with **+** and remove a row with **×**.
-2. Select **Save & Apply**. Verify the live status. The service creates `home_v4_dyn` and `home_v6_dyn` with comment `home [dyn]`. Allow the firewall reload to complete before opening the forwarding editor.
-3. Open **Network → Firewall → Port Forwards**, edit a forward, and select **Advanced Settings → Use ipset**. Choose the set matching the forward's address family. Save and apply. Use separate forwards for each family. Do not invert the match.
-4. Check new connections from both a listed source and an unlisted source. Membership in any entry of the selected set satisfies the source check. Other rule conditions still apply. Other matching forwards or rules can independently allow traffic. Existing conntrack sessions are not terminated by a set change.
+## Set up DynDNS whitelisting in LuCI
 
-Example entries:
+1. Open **Network → Dynamic IP Sets**. Under **Source sets**, enter `trustedext` and click **Add**. Names must start with a lowercase letter and contain 1–21 lowercase ASCII letters, digits or underscores.
+2. Enable the set. Add `office.example.net` and any other trusted sources, one per row. Use **+** to add and **×** to remove entries. Click **Save**, then **Save & Apply**.
+3. Check **Live status** for the expected public addresses. If the forwarding editor was already open, reload it after the firewall reload completes.
+4. Go to **Network → Firewall → Port Forwards → Edit → Advanced Settings → Use ipset**. Choose **one** technical name from the suggestions. If you type it, enter the exact name without the comment. Leave **Source IP address** empty unless you need an additional restriction.
+5. Click **Save & Apply**. Test a new connection from the allowed network and another from an unlisted network.
+
+| Forward | Use ipset | DNS records |
+| --- | --- | --- |
+| IPv4 | `trustedext_v4_dyn` | A |
+| IPv6 | `trustedext_v6_dyn` | AAAA |
+
+Both sets carry the comment `trustedext [dyn]`. Use separate forwards for each family. Never enter both names as a comma-separated list or invert the match. Any matching entry in the selected set passes the source check. Other rule conditions still apply. Make sure a second unrestricted rule does not expose the same service. Existing connections may stay open after an address is removed.
+
+## Uninstall over SSH
+
+First disable or delete the affected forwards. Removing a source restriction from an enabled forward can expose the service to everyone. Remove all references to the managed sets, then delete the sets in **Network → Dynamic IP Sets** and click **Save & Apply**. This lets the running service remove its firewall definitions.
+
+Run this one-liner in the router's SSH session:
+
+```sh
+apk del luci-app-dynamic-ipsets dynamic-ipsets
+```
+
+## Supported entries
 
 ```text
 10.1.0.1
@@ -53,16 +84,16 @@ A successful answer replaces the entire previous address list for that family. N
 
 ## Firewall lifecycle
 
-The daemon owns named UCI sections such as `dips_home_v4_dyn` with the matching name and comment. Keep those reserved for the app. It uses `src_net` interval sets. Leave their firewall entries empty and do not edit the generated definitions manually. Definition changes require a firewall reload. Address updates use an atomic nft batch per set. Every five seconds the service checks for sets emptied by a firewall reload and restores them from memory.
+The daemon owns named UCI sections such as `dips_trustedext_v4_dyn` with the matching name and comment. Keep those reserved for the app. It uses `src_net` interval sets. Leave their firewall entries empty and do not edit the generated definitions manually. Definition changes require a firewall reload. Address updates use an atomic nft batch per set. Every five seconds the service checks for sets emptied by a firewall reload and restores them from memory.
 
 Disabled and empty sets remain defined with no members. At boot the definitions start empty until populated. Deleting a referenced set is blocked by LuCI. If the app configuration is removed externally, the daemon keeps any referenced managed definition empty. Remove references before deleting sets. Delete unused sets in LuCI before uninstalling. A normal service stop flushes members. If the daemon crashes, kernel entries can persist until procd restarts it. Monitor service and firewall errors.
 
 ```sh
 /etc/init.d/dynamic-ipsets status
 cat /var/run/dynamic-ipsets/status.json
-nft list set inet fw4 home_v4_dyn
-nft list set inet fw4 home_v6_dyn
-fw4 print | grep -F '@home_v'
+nft list set inet fw4 trustedext_v4_dyn
+nft list set inet fw4 trustedext_v6_dyn
+fw4 print | grep -F '@trustedext_v'
 logread -e dynamic-ipsets
 ```
 
