@@ -1,0 +1,44 @@
+name: Attach tested APKs to a pre-release draft
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful main build run ID
+        required: true
+      tag:
+        description: Existing pre-release draft tag
+        required: true
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Verify the build and draft refer to the same commit
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$TAG" =~ ^v[0-9a-zA-Z.-]+$ ]]
+          sha=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '
+            select(.event == "push" and .head_branch == "main" and
+              .path == ".github/workflows/build.yml" and .conclusion == "success") | .head_sha')
+          test -n "$sha"
+          target=$(gh release view "$TAG" --json isDraft,isPrerelease,targetCommitish --jq '
+            select(.isDraft and .isPrerelease) | .targetCommitish')
+          test "$sha" = "$target"
+      - name: Check and attach packages
+        run: |
+          gh run download "$RUN_ID" -n dynamic-ipsets-openwrt-25.12 -D dist
+          cd dist
+          sha256sum -c SHA256SUMS
+          files=(dynamic-ipsets-*.apk)
+          test "${#files[@]}" = 1
+          archive="${files[0]%.apk}.zip"
+          zip "$archive" *.apk SHA256SUMS
+          unzip -t "$archive"
+          gh release upload "$TAG" *.apk SHA256SUMS "$archive"
