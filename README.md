@@ -6,27 +6,17 @@ For example, you want to reach a service at home from your office. Your office I
 
 The app reads DNS records. Your remote network needs its own DynDNS updater. Anyone sharing an allowed public IP can pass the source check, so keep authentication enabled on the forwarded service.
 
-## Install over SSH
+## Install or update over SSH
 
-[Download the v1.0.0 ZIP](https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/download/v1.0.0/dynamic-ipsets-1.0.0-r2.zip) · [All release files](https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/tag/v1.0.0)
-
-The stable release uses the same `1.0.0-r2` packages as RC2. If you already run RC2, no reinstall is needed. The service and port forwarding were confirmed working on OpenWrt 25.12.6.
-
-Back up your router and use a local connection. The APKs are unsigned. Only install files from a trusted source. The checksums verify the transfer. The router needs access to its OpenWrt package feeds for missing dependencies such as `ucode-mod-socket`.
-
-**Option 1 — from your computer, including download.** Use a POSIX shell with GitHub CLI (`gh`), tar and SSH. For a private repository, sign in with `gh auth login` on your computer first. Replace `192.168.1.1` with your router address. GitHub credentials stay on your computer.
+Connect to your OpenWrt router as root and paste this single line. It downloads both APKs from the latest stable GitHub release, checks their SHA-256 sums and installs them together.
 
 ```sh
-(d=$(mktemp -d) && cd "$d" && gh release download v1.0.0 -R chackl1990/openwrt-dynamic-ipsets -p '*.apk' -p SHA256SUMS && tar -cf - *.apk SHA256SUMS | ssh root@192.168.1.1 'd=$(mktemp -d) && cd "$d" && tar -xf - && sha256sum -c SHA256SUMS && apk add --allow-untrusted ./dynamic-ipsets-1.0.0-r2.apk ./luci-app-dynamic-ipsets-1.0.0-r2.apk')
+(set -e; d=$(mktemp -d /tmp/dynsets.XXXXXX); cd "$d"; url=https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/latest/download; wget -O SHA256SUMS "$url/SHA256SUMS"; while read -r hash file; do case "$file" in */*|*[!a-zA-Z0-9._-]*) exit 1;; *.apk) wget -O "$file" "$url/$file";; esac; done < SHA256SUMS; sha256sum -c SHA256SUMS; apk add --allow-untrusted ./dynamic-ipsets-*.apk ./luci-app-dynamic-ipsets-*.apk)
 ```
 
-**Option 2 — in an SSH session on the router.** Extract the ZIP on your computer and copy both APKs and `SHA256SUMS` to `/tmp/dynamic-ipsets-install/` on the router. Then paste this line:
+**After installation, press Shift + F5 once to fully reload LuCI.** Open **Network → Dynamic IP Sets**. The service starts automatically.
 
-```sh
-cd /tmp/dynamic-ipsets-install && sha256sum -c SHA256SUMS && apk add --allow-untrusted ./dynamic-ipsets-1.0.0-r2.apk ./luci-app-dynamic-ipsets-1.0.0-r2.apk
-```
-
-The service starts automatically. Refresh LuCI or sign out and back in if the menu entry is missing.
+The APKs are unsigned. Only run this command if you trust this repository. The checksums verify the downloads. Your router needs access to its OpenWrt package feeds for missing dependencies such as `ucode-mod-socket`.
 
 ## Set up DynDNS whitelisting in LuCI
 
