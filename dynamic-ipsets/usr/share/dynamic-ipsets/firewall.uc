@@ -1,7 +1,7 @@
 import { popen } from 'fs';
 import { referenced } from './model.uc';
 
-export function reconcile(db, groups) {
+function reconcile(db, groups) {
 	let existing = {}, names = {}, refs = [], owned = {}, targets = {};
 	db.foreach('firewall', null, s => {
 		let sid = s['.name'];
@@ -52,7 +52,7 @@ export function reconcile(db, groups) {
 	return { changed, targets, removed };
 }
 
-export function members(target) {
+function members(target) {
 	let g = target.group, values = {};
 	if (g && g.enabled && !g.error) {
 		for (let e in g.entries)
@@ -71,7 +71,7 @@ function apply(batch) {
 	return p.close() == 0 && written == length(batch);
 }
 
-export function sync(name, target, check) {
+function sync(name, target, check) {
 	let values = members(target), data = join(', ', values);
 	let set = 'inet fw4 ' + name;
 	if (target.last === data) {
@@ -88,3 +88,5 @@ export function sync(name, target, check) {
 	target.last = target.ok ? data : null;
 	if (!target.ok && data) apply(flush);
 }
+
+export { reconcile, members, sync };

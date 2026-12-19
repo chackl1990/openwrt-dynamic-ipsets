@@ -1,5 +1,5 @@
 // Canonicalize everything that can enter an nft batch.
-export function parseEntry(value) {
+function parseEntry(value) {
 	let parts = split(value, /[\/-]/);
 	let a = iptoarr(parts[0]);
 	if (!a) {
@@ -37,7 +37,7 @@ export function parseEntry(value) {
 	return { family, value: arrtoip(a) };
 }
 
-export function update(q, result, now, options) {
+function update(q, result, now, options) {
 	q.checked = time();
 	q.error = result.error;
 	if (q.error) {
@@ -52,15 +52,17 @@ export function update(q, result, now, options) {
 	}
 }
 
-export function expire(q, now, grace) {
+function expire(q, now, grace) {
 	if (q.failed != null && now - q.failed >= grace)
 		q.addresses = [];
 }
 
-export function referenced(section, name) {
+function referenced(section, name) {
 	let refs = section.ipset;
 	for (let ref in (type(refs) == 'array' ? refs : [refs]))
 		if (ref && split(replace(trim(ref), /^!\s*/, ''), /[ \t,]/)[0] == name)
 			return true;
 	return false;
 }
+
+export { parseEntry, update, expire, referenced };

@@ -7,14 +7,14 @@ function word(n) {
 	return chr(n >> 8, n & 255);
 }
 
-export function question(host, family) {
+function question(host, family) {
 	let data = '';
 	for (let label in split(host, '.'))
 		data += chr(length(label)) + label;
 	return data + chr(0) + word(family == 4 ? 1 : 28) + word(1);
 }
 
-export function decode(packet, q) {
+function decode(packet, q) {
 	function read16(i) {
 		if (i + 2 > length(packet)) die('Short DNS packet');
 		return ord(packet, i)*256 + ord(packet, i+1);
@@ -84,7 +84,7 @@ export function decode(packet, q) {
 	return length(addresses) ? { addresses, ttl } : { error: 'No address records' };
 }
 
-export function begin(q, server, timeout, now) {
+function begin(q, server, timeout, now) {
 	q.server = server;
 	q.question = question(q.host, q.family);
 	let random = open('/dev/urandom', 'r');
@@ -101,7 +101,7 @@ export function begin(q, server, timeout, now) {
 	return { sock, q, deadline: now+timeout };
 }
 
-export function receive(pending, delay) {
+function receive(pending, delay) {
 	let events = socket.poll(delay, ...map(pending, p => [p.sock, socket.POLLIN, p]));
 	for (let event in events) {
 		if (!event[1]) continue;
@@ -114,3 +114,5 @@ export function receive(pending, delay) {
 		}
 	}
 }
+
+export { question, decode, begin, receive };

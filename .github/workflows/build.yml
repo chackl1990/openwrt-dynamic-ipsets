@@ -24,7 +24,8 @@ jobs:
           }
           fetch openwrt/libubox 859f7dc923ed3bc9c4f33f8acbd4487fcf1d0bf7 40ab177efbe89d7a9ff64c11a684689b5e20cc43afe0af663c40ae6218f35055 libubox
           fetch openwrt/uci 74f6277aabffc943d026f406df57c22595134c42 cb6d18d21b23f9416e8ebbfb5ee1f598ca8ff3f127da8f4ca2008b4e06b77ed5 uci
-          fetch jow-/ucode b885dd0fe1e974551fb1233ca5f3aa74d80b74d9 0fdc7fade30dec8e1ce0feae216f27c69cfb51ce6a43aa9e0ffcfecf23900a91 ucode
+          # Pin the compiler shipped in v25.12.6. Newer parsers accept incompatible exports.
+          fetch jow-/ucode 85922056ef7abeace3cca3ab28bc1ac2d88e31b1 54dda1e8a2757710c285659e42336f5054f1825f20d01a4016245bbf877f6da7 ucode
           fetch openwrt/firewall4 b6e5157527d361f99ad52eaa6da273cb0f2dfd59 1d7a745275930823e06ae3ae9efc430da9c2a99ac90f81cfaab7e44f307f4371 firewall4
           fetch alpinelinux/apk-tools v3.0.5 8795712ce02457d29c0beb18f82851b408d1d47f98a0cbbbd33ab5ea496f665d apk-tools
           for p in libubox uci ucode; do
@@ -40,6 +41,7 @@ jobs:
         run: |
           node --check luci-app-dynamic-ipsets/htdocs/luci-static/resources/view/dynamic-ipsets.js
           find luci-app-dynamic-ipsets -name '*.json' -exec jq empty {} +
+          ucode -c -o "$RUNNER_TEMP/service.uc" dynamic-ipsets/usr/share/dynamic-ipsets/main.uc
           ucode tests/model.uc
           sh tests/smoke.sh
           sh tests/firewall.sh "$RUNNER_TEMP/firewall4"
