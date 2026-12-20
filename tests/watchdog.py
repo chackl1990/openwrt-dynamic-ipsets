@@ -13,10 +13,12 @@ with tempfile.TemporaryDirectory() as tmp:
     for f in Path('dynamic-ipsets/usr/share/dynamic-ipsets').glob('*.uc'):
         text = f.read_text().replace('/etc/config', tmp).replace('/var/run/dynamic-ipsets', tmp + '/run')
         text = text.replace('sleep(30000)', 'sleep(250)').replace(' < 90)', ' < 2)')
+        text = text.replace('/etc/dynamic-ipsets', tmp + '/trust')
         (root / f.name).write_text(text)
     (root / 'firewall').write_text('config defaults\n')
     config = root / 'dynamic_ipsets'
-    config.write_text("""config set 'office'
+    config.write_text("""config settings 'global'
+config set 'office'
  option failure_policy 'allow'
  list entry '192.0.2.1'
 config set 'closed'
@@ -43,6 +45,7 @@ config set 'empty'
             time.sleep(.05)
         raise AssertionError(status.read_text() if status.exists() else 'missing status')
 
+    assert run('sign.uc', 'init').wait() == 0
     worker = run('main.uc')
     watch = run('watchdog.uc')
     try:
@@ -57,8 +60,13 @@ config set 'empty'
         assert lines and all('office_v4_dyn { 0.0.0.0/0 }' in line for line in lines), lines
         original = config.read_text()
         config.write_text(original.replace(" list entry '192.0.2.1'", ''))
-        until(lambda s: s['sets']['office']['fallback']['4'] == 'block')
+        until(lambda s: 'office' in s.get('blocked', []))
+        assert '0.0.0.0/0' not in (root / 'batch').read_text().split('flush set inet fw4 office_v4_dyn')[-1]
         config.write_text(original)
+        base = json.loads(subprocess.check_output(['ucode', 'sign.uc', 'call', 'read'], cwd=root))['base']
+        payload = dict(base=base, data=json.dumps(json.loads(base)[0]), confirm=True)
+        assert json.loads(subprocess.check_output(['ucode', 'sign.uc', 'call', 'save'],
+                          input=json.dumps(payload).encode(), cwd=root))['ok']
         worker = run('main.uc')
         until(lambda s: not s.get('watchdog') and s['sets']['office']['count'] == 1)
         assert '192.0.2.1' in (root / 'batch').read_text().split('flush set inet fw4 office_v4_dyn')[-1]

@@ -1,0 +1,6 @@
+#!/bin/sh
+umask 077
+case "$1" in
+	list|call) exec /usr/bin/ucode /usr/share/dynamic-ipsets/sign.uc "$@" ;;
+	*) exit 1 ;;
+esac

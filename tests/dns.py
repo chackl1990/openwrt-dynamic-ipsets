@@ -65,6 +65,7 @@ with tempfile.TemporaryDirectory() as tmp:
     status = root / 'run/status.json'
     for f in Path('dynamic-ipsets/usr/share/dynamic-ipsets').glob('*.uc'):
         text = f.read_text().replace('/etc/config', tmp).replace('/var/run/dynamic-ipsets', tmp + '/run')
+        text = text.replace('/etc/dynamic-ipsets', tmp + '/trust')
         (root / f.name).write_text(text.replace('server, 53,', f'server, {port},'))
     (root / 'firewall').write_text('config defaults\n')
     (root / 'dynamic_ipsets').write_text("""config settings 'global'
@@ -88,6 +89,7 @@ config set 'mixed'
         (root / name).chmod(0o755)
     (root / 'batch').touch()
     log = (root / 'batch').read_text
+    subprocess.run(['ucode', 'sign.uc', 'init'], cwd=root, check=True)
     proc = subprocess.Popen([shutil.which('ucode'), 'main.uc'], cwd=root,
                             env=dict(os.environ, PATH=tmp + ':' + os.environ['PATH']))
     try:

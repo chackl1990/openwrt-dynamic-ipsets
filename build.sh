@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-version=${VERSION:-1.2.2-r1}
+version=${VERSION:-1.3.0-r1}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/etc" "$work/ui/www" "$work/service" dist
@@ -24,7 +24,7 @@ package() {
 	grep -q 'user: root' "$work/metadata"
 	if grep -E '(user|group): ' "$work/metadata" | grep -v ': root$'; then exit 1; fi
 }
-package dynamic-ipsets service 'firewall4 ucode ucode-mod-fs ucode-mod-uci ucode-mod-socket' \
+package dynamic-ipsets service 'firewall4 usign ucode ucode-mod-fs ucode-mod-uci ucode-mod-socket' \
 	'Dynamic dual-stack source address sets for firewall4' \
 	--script post-install:packaging/install --script post-upgrade:packaging/install \
 	--script pre-deinstall:packaging/remove

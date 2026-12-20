@@ -1,16 +1,18 @@
+import { guard, inspect, inputs, changed } from './trust.uc';
 import { cursor } from 'uci';
 import { unlink } from 'fs';
 import { acquire, snapshot, save, transitions } from './status.uc';
 import { parseEntry, expire, update } from './model.uc';
-import { reconcile, sync } from './firewall.uc';
+import { reconcile, sync, populated } from './firewall.uc';
 import { begin, receive } from './dns.uc';
 import { localRecords } from './localdns.uc';
 import { tick } from './countries.uc';
 
-let countries = {};
+let countries = {}, observed = [], blocked = {};
 const config = 'dynamic_ipsets';
 const statusFile = '/var/run/dynamic-ipsets/status.json';
 let lock = acquire(statusFile);
+for (let i = 0; !lock && i < 50; i++) { sleep(100); lock = acquire(statusFile); }
 if (!lock) die('Another process owns the firewall sets');
 let previous = snapshot(statusFile);
 let running = true, reload = true, pending = [], cache = {}, groups, targets, options;
@@ -24,9 +26,15 @@ function now() {
 }
 
 function configure() {
+	let mutex = guard();
+	observed = inputs();
 	let db = cursor('/etc/config', '/var/run/dynamic-ipsets');
-	if (!db.load(config) || !db.load('firewall')) die('Cannot read UCI configuration');
-	let g = db.get_all(config, 'global') || {};
+	db.load(config);
+	let verified = inspect(db);
+	blocked = verified.bad;
+	mutex.close();
+	if (!db.load('firewall')) die('Cannot read UCI configuration');
+	let g = blocked.global ? {} : verified.data.global;
 	function number(k, fallback, min, max) {
 		let n = int(g[k]);
 		return n >= min && n <= max && match(g[k], /^[0-9]+$/) ? n : fallback;
@@ -40,9 +48,13 @@ function configure() {
 	};
 	let next = {};
 	groups = {};
-	db.foreach(config, 'set', s => {
-		let key = s['.name'];
-		if (!match(key, /^[a-z][a-z0-9_]{0,20}$/)) return;
+	for (let key, s in verified.data) {
+		if (key == 'global' || !match(key, /^[a-z][a-z0-9_]{0,20}$/)) continue;
+		if (blocked.global || blocked[key] || s['.type'] != 'set') {
+			groups[key] = { enabled: false, entries: [], queries: [], blocked: true,
+				error: 'Invalid signature. Review and re-sign in LuCI.' };
+			continue;
+		}
 		let group = groups[key] = { enabled: s.enabled != '0', entries: [], queries: [],
 			allow: s.failure_policy === 'allow', grace: options.grace,
 			sources: [s.entry, s.country] };
@@ -51,7 +63,7 @@ function configure() {
 			if (!e) group.error = 'Invalid entry: ' + raw;
 			else push(group.entries, e);
 		}
-		if (!group.enabled || group.error) return;
+		if (!group.enabled || group.error) continue;
 		for (let e in group.entries) {
 			if (!e.host) continue;
 			for (let family in [4, 6]) {
@@ -62,19 +74,19 @@ function configure() {
 				push(group.queries, q);
 			}
 		}
-	});
+	}
 	cache = next;
 	if (length(cache)) {
 		let records = localRecords(db, cache);
 		for (let id, q in cache)
 			q.expected = records[q.host]?.[q.family];
 	}
-	let plan = reconcile(db, groups);
+	let plan = reconcile(db, groups, blocked);
 	let selected = {};
 	for (let key, group in groups) {
 		group.countries = [];
 		if (!group.enabled || group.error) continue;
-		let codes = db.get(config, key, 'country') || [];
+		let codes = verified.data[key].country || [];
 		if (type(codes) == 'string') codes = split(codes, / +/);
 		if (length(filter(codes, code => !match(code, /^[A-Z]{2}$/)))) {
 			group.error = 'Invalid country code';
@@ -123,7 +135,7 @@ function publish(t) {
 			}))
 		};
 	}
-	let current = { heartbeat: int(t), sets: status };
+	let current = { heartbeat: int(t), sets: status, blocked: keys(blocked) };
 	transitions(previous, current);
 	save(statusFile, current);
 	previous = current;
@@ -136,34 +148,54 @@ function start(q, server, t) {
 	else update(q, { error: 'DNS unreachable' }, t, options);
 }
 
-let check = 0, report = 0, download = 0;
+let check = 0, report = 0, download = 0, integrity = 0, dirty = true, pendingStatus = false, earliest = 0;
 while (running) {
+	if (now() >= integrity) {
+		if (!reload && changed(observed)) reload = true;
+		integrity = now() + 3;
+	}
 	if (reload) {
 		reload = false;
 		for (let p in pending) p.sock.close();
 		pending = [];
 		configure();
-		check = report = 0;
+		check = report = earliest = 0;
+		dirty = true;
 	}
 	let t = now(), wait = 1;
 	if (t >= download) {
-		tick(countries, t, statusFile);
+		if (tick(countries, t, statusFile)) dirty = true;
 		download = t + 1;
 	}
 	for (let id, q in cache) {
-		expire(q, t, options.grace);
+		if (q.failed != null && !q.expired && t - q.failed >= options.grace) {
+			expire(q, t, options.grace);
+			q.expired = dirty = true;
+		}
 		if (q.due != null && q.due <= t && length(pending) < 64) {
 			q.due = null;
 			start(q, options.primary, t);
+			if (q.error) dirty = true;
 		}
 		if (q.due > t && q.due-t < wait) wait = q.due-t;
 	}
-	for (let name, target in targets)
-		if (target.last != null || t >= check) sync(name, target, t >= check, t);
-	if (t >= check) check = t+5;
-	if (t >= report) {
+	if (dirty || t >= check) {
+		let present = t >= check && populated(targets);
+		for (let name, target in targets) {
+			if (!dirty && present && target.probe) continue;
+			let ok = target.ok;
+			if (target.last != null || t >= check) sync(name, target, t >= check && !(present && target.probe), t);
+			if (target.ok !== ok) dirty = true;
+		}
+		if (t >= check) check = t+5;
+	}
+	if (dirty) pendingStatus = true;
+	dirty = false;
+	if ((pendingStatus && t >= earliest) || t >= report) {
 		publish(t);
-		report = t+1;
+		report = t+15;
+		earliest = t+1;
+		pendingStatus = false;
 		gc();
 	}
 	for (let p in pending)
@@ -178,6 +210,7 @@ while (running) {
 			continue;
 		}
 		p.sock.close();
+		dirty = true;
 		if (!p.result && p.q.server != options.backup)
 			start(p.q, options.backup, t);
 		else

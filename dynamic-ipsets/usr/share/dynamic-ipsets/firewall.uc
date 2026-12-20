@@ -1,7 +1,7 @@
 import { popen } from 'fs';
 import { referenced, failedEmpty } from './model.uc';
 
-function reconcile(db, groups) {
+function reconcile(db, groups, blocked) {
 	let existing = {}, names = {}, refs = [], owned = {}, targets = {};
 	db.foreach('firewall', null, s => {
 		let sid = s['.name'];
@@ -23,6 +23,7 @@ function reconcile(db, groups) {
 				group.error = 'Firewall name conflict: ' + name;
 				continue;
 			}
+			if (group.blocked && !owned[name]) continue;
 			if (!owned[name]) {
 				if (!db.set('firewall', sid, 'ipset') ||
 				    !db.set('firewall', sid, 'name', name) ||
@@ -38,7 +39,8 @@ function reconcile(db, groups) {
 	}
 	for (let name, sid in owned) {
 		if (targets[name] || names[name] != 1) continue;
-		if (length(filter(refs, s => referenced(s, name)))) {
+		if (blocked?.global || blocked?.[replace(name, /_v[46]_dyn$/, '')] ||
+		    length(filter(refs, s => referenced(s, name)))) {
 			// A direct UCI deletion bypassed the LuCI guard. Retain an empty set.
 			targets[name] = {};
 			warn('Keeping referenced set ' + name + ' empty\n');
@@ -69,6 +71,22 @@ function apply(batch) {
 	if (!p) return false;
 	let written = p.write(batch);
 	return p.close() == 0 && written == length(batch);
+}
+
+// One lookup per populated set, in one nft process. This avoids dumping
+// entire country tables just to detect a firewall reload. If a probe fails,
+// use the per-set checks below to identify and repair the missing sets.
+function populated(targets) {
+	let queries = [];
+	for (let name, target in targets)
+		if (target.ok && target.probe)
+			push(queries, 'get element inet fw4 ' + name + ' { ' + target.probe + ' }');
+	if (!length(queries)) return false;
+	let p = popen('nft -f - >/dev/null 2>&1', 'w');
+	if (!p) return false;
+	let text = join('\n', queries) + '\n';
+	let written = p.write(text);
+	return p.close() == 0 && written == length(text);
 }
 
 function sync(name, target, check, t) {
@@ -106,8 +124,24 @@ function sync(name, target, check, t) {
 		if (populated ? count > 0 : rc == 0 && !count) return;
 	}
 	let flush = 'flush set ' + set + '\n';
-	let batch = flush + (count ? 'add element ' + set + ' { ' + join(', ', parts) + ' }\n' : '');
-	target.ok = apply(batch);
+	// Stream validated ranges into one atomic transaction without assembling
+	// a second contiguous copy of all selected countries.
+	let p = popen('nft -f -', 'w');
+	let complete = !!p;
+	function emit(text) {
+		if (complete && p.write(text) != length(text)) complete = false;
+	}
+	emit(flush);
+	if (count) {
+		emit('add element ' + set + ' { ');
+		for (let i = 0; i < length(parts); i++) {
+			if (i) emit(', ');
+			emit(parts[i]);
+		}
+		emit(' }\n');
+	}
+	target.ok = p?.close() == 0 && complete;
+	target.probe = count ? split(substr(parts[0], 0, 45), /[ ,\/-]/)[0] : null;
 	target.count = target.ok ? count : 0;
 	target.last = target.ok ? signature : null;
 	if (target.ok) target.fallback = policy;
@@ -124,4 +158,4 @@ function emergency(name, family, allow) {
 	return false;
 }
 
-export { emergency, reconcile, members, sync };
+export { populated, emergency, reconcile, members, sync };

@@ -4,7 +4,7 @@ root=$(mktemp -d)
 trap 'if [ -n "${pid:-}" ]; then kill "$pid" || true; fi; rm -rf "$root"' EXIT
 export PATH="$root:$PATH" R="$root"
 cp dynamic-ipsets/usr/share/dynamic-ipsets/*.uc "$root/"
-sed -i "s|/etc/config|$root|g; s|/var/run/dynamic-ipsets|$root/run|g" "$root/main.uc"
+sed -i "s|/etc/config|$root|g; s|/etc/dynamic-ipsets|$root/trust|g; s|/var/run/dynamic-ipsets|$root/run|g" "$root/"*.uc
 mkdir "$root/run"
 cp dynamic-ipsets/etc/config/dynamic_ipsets "$root"
 cat >> "$root/dynamic_ipsets" <<'EOT'
@@ -23,8 +23,15 @@ echo reload >> "$R/log"' > "$root/fw4"
 echo '#!/bin/sh
 if [ "$1" = list ]; then exit 0; fi
 if [ "$1" = destroy ]; then echo "$*" >> "$R/log"; exit 0; fi
-cat >> "$R/log"' > "$root/nft"
+cat > "$R/command"
+if grep -q "^get element" "$R/command"; then exit 1; fi
+cat "$R/command" >> "$R/log"' > "$root/nft"
 chmod +x "$root/fw4" "$root/nft"
+ucode "$root/sign.uc" init
+resign() {
+	ucode "$root/sign.uc" call read | jq '{base,data:(.base|fromjson|.[0]|tojson),confirm:true}' |
+		ucode "$root/sign.uc" call save | jq -e .ok
+}
 ucode "$root/main.uc" &
 pid=$!
 sleep 2
@@ -36,13 +43,15 @@ grep -q 'home_v6_dyn { 2001:db8::1 }' "$root/log"
 sleep 5
 test "$(grep -c 'add element' "$root/log")" = 4
 echo "	option enabled '0'" >> "$root/dynamic_ipsets"
+resign
 kill -HUP "$pid"
 sleep 2
 test "$(grep -c 'add element' "$root/log")" = 4
 test "$(grep -c 'flush set' "$root/log")" = 6
 echo "config rule
 	option ipset '!home_v4_dyn src'" >> "$root/firewall"
-sed -i '/config set/,$d' "$root/dynamic_ipsets"
+sed -i '/config set /,$d' "$root/dynamic_ipsets"
+resign
 kill -HUP "$pid"
 sleep 2
 grep -q 'dips_home_v4_dyn' "$root/firewall"

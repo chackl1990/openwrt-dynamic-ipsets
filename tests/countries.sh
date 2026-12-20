@@ -6,9 +6,10 @@ export PATH="$root:$PATH"
 cp dynamic-ipsets/usr/share/dynamic-ipsets/*.uc "$root/"
 cd "$root"
 mkdir run
-sed -i "s|/etc/config|$root|g; s|/var/run/dynamic-ipsets|$root/run|g" main.uc
+sed -i "s|/etc/config|$root|g; s|/etc/dynamic-ipsets|$root/trust|g; s|/var/run/dynamic-ipsets|$root/run|g" ./*.uc
 echo 'config defaults' > firewall
 cat > dynamic_ipsets <<'UCI'
+config settings 'global'
 config set 'office'
  list entry '10.0.0.1'
  list country 'AT'
@@ -34,6 +35,11 @@ if [ "$1" = list ]; then echo "elements ="; else cat >> batch; fi' > nft
 echo '#!/bin/sh
 exit 0' > fw4
 chmod +x wget nft fw4
+ucode "$root/sign.uc" init
+resign() {
+	ucode "$root/sign.uc" call read | jq '{base,data:(.base|fromjson|.[0]|tojson),confirm:true}' |
+		ucode "$root/sign.uc" call save | jq -e .ok
+}
 ucode main.uc &
 pid=$!
 sleep 6
@@ -46,6 +52,7 @@ grep -q 'Download failed' run/status.json
 if grep -q '0.0.0.0/0' batch; then exit 1; fi
 sed -i '/list country/d' dynamic_ipsets
 echo reconfigure >> batch
+resign
 kill -HUP "$pid"
 sleep 2
 sed -n '/reconfigure/,$p' batch > after

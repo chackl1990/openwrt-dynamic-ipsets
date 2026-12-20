@@ -12,6 +12,7 @@ extract_hook() {
 		active && !/^    / { exit }
 		active { print substr($0, 5) }
 	' "$root/dump" | sed -e "s|/etc/init.d/|$root/|g" \
+		-e "s|/usr/bin/ucode /usr/share/dynamic-ipsets/sign.uc|$root/bootstrap|g" \
 		-e "s|/var/run/dynamic-ipsets-acl.previous|$root/previous|g" \
 		-e "s|/usr/share/rpcd/acl.d/luci-app-dynamic-ipsets.json|$root/acl|g" \
 		-e "s|/tmp/luci-indexcache|$root/luci-indexcache|g" \
@@ -19,6 +20,9 @@ extract_hook() {
 	grep -q '^#!/bin/sh' "$root/$3"
 }
 
+echo '#!/bin/sh
+echo "$1" >> "$root/migration"' > "$root/bootstrap"
+chmod +x "$root/bootstrap"
 for service in dynamic-ipsets rpcd uhttpd; do
 	cat > "$root/$service" <<'STUB'
 #!/bin/sh
@@ -61,7 +65,11 @@ for scenario in install identical reordered changed missing; do
 		APK_SCRIPT=pre-upgrade sh "$root/before"
 		cp "$acl" "$root/acl"
 	fi
-	sh "$root/backend"
+	if [ "$scenario" = identical ]; then
+		sh "$root/backend" 1.3.0-r1 1.2.2-r1
+	else
+		sh "$root/backend" 1.3.1-r1 1.3.0-r1
+	fi
 	echo apk > "$root/comm"
 	sh "$root/ui"
 	test ! -e "$root/luci-indexcache.test"
@@ -88,4 +96,5 @@ done
 rm "$root/dynamic-ipsets.up"
 sh "$root/backend"
 test "$(tail -1 "$root/log")" = 'dynamic-ipsets start'
+test "$(grep -c '^init$' "$root/migration")" = 2
 echo 'APK install and upgrade hooks passed'

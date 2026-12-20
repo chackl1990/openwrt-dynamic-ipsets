@@ -18,7 +18,7 @@ Run this one-liner as root on OpenWrt 25.12+. It downloads the public signing ke
 
 **After installing or updating, wait a few seconds, then press Shift + F5 to fully reload LuCI.** Sign in again if prompted and open **Network → Dynamic IP Sets**. The first installation clears the LuCI menu cache and restarts running rpcd and uhttpd services after APK finishes. This briefly interrupts web access and may end existing LuCI sessions.
 
-The Dynamic IP Sets service starts automatically. Your router also needs its standard OpenWrt feeds for dependencies such as `ucode-mod-socket`.
+The Dynamic IP Sets service starts automatically. Your router also needs its standard OpenWrt feeds for dependencies such as `ucode-mod-socket` and `usign`.
 
 If you installed local APKs previously, run the same command once to register both package names with the feed. The command keeps an existing key. A key change will cause signature verification to fail. Verify the change with the maintainer before replacing a trusted key.
 
@@ -31,6 +31,22 @@ Refresh the package lists under **System → Software** in LuCI to see available
 ```sh
 apk -U upgrade dynamic-ipsets luci-app-dynamic-ipsets
 ```
+
+## Signed configuration and recovery
+
+**Before upgrading from 1.2.x or earlier, check your existing sets and DNS settings.** The first upgrade trusts the installed configuration and signs it automatically. This version changes LuCI permissions, so rpcd restarts once and you may need to sign in again.
+
+The router generates its own Ed25519 key pair with OpenWrt's `usign`. These keys are separate from the public APK feed key. Each signature covers a named UCI section, including its type and all static options. This includes DNS names, addresses, ranges, selected country codes, enabled state, description and failure policy. Global DNS settings have a separate signature. Resolved addresses, DNS TTLs and downloaded country networks remain dynamic.
+
+Edit the configuration in **Network → Dynamic IP Sets**. The modal **Save** keeps edits in the page until **Save & Apply** validates, signs and commits them through the app's write-authorized RPC method. The app rejects stale edits. Direct SSH or UCI edits do not create signatures.
+
+- A missing or invalid set signature blocks both address families of the affected set. Invalid global settings block every set. This takes precedence over **Allow all**, including watchdog takeover.
+- The worker checks for file changes about every three seconds and verifies signatures on startup and configuration reload. A detected failure stays blocked across restarts even if the old configuration is copied back.
+- On a signature warning, reload the page, correct the settings and click **Save & Apply**. Review the proposed configuration and any deletions before choosing **Confirm and re-sign**. Restore missing keys from a trusted backup. Do not approve unexpected changes.
+
+**Protect your backups.** The sysupgrade backup includes `/etc/dynamic-ipsets/` with the private key, public key, signatures and any active block record. Restore it together with `/etc/config/dynamic_ipsets`. The key directory stays on the router after uninstall. Keep backups private.
+
+This protects against changes to the configuration without signing authority. It cannot stop root, an administrator with access to the signing RPC, replacement of the trusted key store or rollback of a complete backup. It does not authenticate answers from DNS or the country data provider. Keep access to LuCI, SSH and backups restricted.
 
 ## Set up DynDNS whitelisting in LuCI
 
@@ -136,13 +152,14 @@ logread -e dynamic-ipsets
 
 ## Build and tests
 
-Run `./build.sh` with apk-tools 3.0.5 on Linux. Override `VERSION` to build a new package revision. Outputs are under `dist/`. The GitHub Actions workflow builds pinned host tools, runs tests, and uploads both packages and their checksums.
+Run `./build.sh` with apk-tools 3.0.5 on Linux. Tests also require `usign` on PATH. Override `VERSION` to build a new package revision. Outputs are under `dist/`. The GitHub Actions workflow builds pinned host tools, runs tests, and uploads both packages and their checksums.
 
 ```sh
 ucode tests/model.uc
 sh tests/smoke.sh
 python3 tests/dns.py
 python3 tests/watchdog.py
+python3 tests/signatures.py
 sh tests/countries.sh
 sh tests/firewall.sh /path/to/firewall4
 ```

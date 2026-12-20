@@ -1,3 +1,4 @@
+import { guard, inspect } from './trust.uc';
 import { cursor } from 'uci';
 import { unlink } from 'fs';
 import { emergency } from './firewall.uc';
@@ -15,16 +16,18 @@ function takeover(stop) {
 	let old = snapshot(path);
 	if (!stop && clock(true)[0] - (old.heartbeat ?? started) < 90) return true;
 	let db = cursor('/etc/config', '/var/run/dynamic-ipsets');
-	let configured = db.load('dynamic_ipsets');
+	let mutex = guard();
+	db.load('dynamic_ipsets');
+	let trust = stop ? { bad: {}, data: {} } : inspect(db);
 	if (!db.load('firewall')) return false;
 	let sets = {};
 	db.foreach('firewall', 'ipset', rule => {
 		let m = match(rule.name, /^([a-z][a-z0-9_]{0,20})_v([46])_dyn$/);
 		if (!m || rule['.name'] != 'dips_' + rule.name || rule.comment != m[1] + ' [dyn]') return;
 		let key = m[1], family = int(m[2]);
-		let s = configured ? db.get_all('dynamic_ipsets', key) : null;
+		let s = trust.data[key];
 		let prev = old.sets?.[key];
-		let enabled = s?.['.type'] == 'set' && s.enabled != '0';
+		let enabled = !trust.bad.global && !trust.bad[key] && s?.['.type'] == 'set' && s.enabled != '0';
 		// Never infer consent from an empty set, changed configuration or
 		// a family that had no active sources before the worker failed.
 		let allow = !stop && enabled && s.failure_policy === 'allow' &&
@@ -41,7 +44,7 @@ function takeover(stop) {
 			state.fallback[family] = 'allow';
 		} else if (enabled) state.fallback[family] = 'block';
 	});
-	let current = { heartbeat: old.heartbeat ?? started, watchdog: true, sets: stop ? {} : sets };
+	let current = { heartbeat: old.heartbeat ?? started, watchdog: true, blocked: keys(trust.bad), sets: stop ? {} : sets };
 	transitions(old, current);
 	if (stop) unlink(path);
 	else save(path, current);

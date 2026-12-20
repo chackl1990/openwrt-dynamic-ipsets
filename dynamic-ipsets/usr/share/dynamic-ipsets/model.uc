@@ -48,6 +48,7 @@ function update(q, result, now, options) {
 		q.due = now + options.retry;
 	} else {
 		q.failed = null;
+		q.expired = false;
 		q.addresses = result.addresses;
 		q.ttl = result.ttl;
 		q.updated = q.checked;

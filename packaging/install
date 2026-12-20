@@ -1,5 +1,12 @@
 #!/bin/sh
 [ -z "$IPKG_INSTROOT" ] || exit 0
+# Bootstrap once on first install or migration from the unsigned format.
+# A later upgrade must never silently bless modified configuration.
+umask 077
+case "$APK_SCRIPT:${2:-}" in
+	post-install:*|post-upgrade:1.[012].*)
+		/usr/bin/ucode /usr/share/dynamic-ipsets/sign.uc init >/dev/null || exit 1 ;;
+esac
 service=/etc/init.d/dynamic-ipsets
 "$service" enable || exit 1
 if [ "$APK_SCRIPT" = post-upgrade ] && "$service" running; then

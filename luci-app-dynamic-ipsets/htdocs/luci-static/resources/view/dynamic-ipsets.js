@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require rpc';
 'require form';
 'require uci';
 'require ui';
@@ -11,6 +12,18 @@
 const countryCodes = 'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ');
 const regions = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
 const countryName = code => regions ? regions.of(code) + ' (' + code + ')' : code;
+
+const readConfig = rpc.declare({ object: 'dynamic-ipsets', method: 'read', reject: true });
+const saveConfig = rpc.declare({
+	object: 'dynamic-ipsets', method: 'save', params: ['base', 'data', 'confirm'], reject: true
+});
+
+function warning(blocked) {
+	const label = blocked.includes('global') ? 'All sets (global DNS settings)' : blocked.join(', ');
+	return E('div', { class: 'alert-message error', role: 'alert' }, [document.createTextNode(
+		'Signature check failed. Blocked: ' + label +
+		'. Allow all is disabled. Review the configuration before signing again.')]);
+}
 
 function validateEntry(section, value) {
 	if (!value) return true;
@@ -39,7 +52,13 @@ function validateEntry(section, value) {
 
 function statusPanel(panel) {
 	return fs.read('/var/run/dynamic-ipsets/status.json').then(JSON.parse).then(data => {
-		const alerts = [];
+		const alerts = data.blocked?.length ? [warning(data.blocked)] : [];
+
+		if (panel.timestamp !== data.timestamp) {
+			panel.timestamp = data.timestamp;
+			panel.snapshotTime = Date.now();
+		}
+		const age = Math.max(0, Math.floor((Date.now() - panel.snapshotTime) / 1000));
 		const rows = [E('tr', { class: 'tr table-titles' },
 			['Set', 'Active entries', 'State', 'DNS name or country', 'Type', 'Addresses or networks', 'TTL', 'Next attempt', 'Last success', 'Resolver']
 				.map(label => E('th', { class: 'th' }, label)))];
@@ -64,7 +83,7 @@ function statusPanel(panel) {
 					q.family && !q.addresses.length ? 'No records' : 'Active');
 				const cells = [id + ' [dyn]', String(set.count), state, q.host, q.country ? 'Country' : q.family && (q.family === 4 ? 'A' : 'AAAA'),
 					q.addresses?.join(', '), q.ttl != null && q.ttl + ' s',
-					q.onReload ? 'On config change' : q.remaining != null && q.remaining + ' s', q.updated && new Date(q.updated * 1000).toLocaleString(), q.server];
+					q.onReload ? 'On config change' : q.remaining != null && Math.max(0, q.remaining - age) + ' s', q.updated && new Date(q.updated * 1000).toLocaleString(), q.server];
 				rows.push(E('tr', { class: 'tr' }, cells.map(v =>
 					E('td', { class: 'td' }, [document.createTextNode(v || '—')]))));
 			}
@@ -76,12 +95,55 @@ function statusPanel(panel) {
 
 return view.extend({
 	load() {
-		return Promise.all([uci.load('dynamic_ipsets'), uci.load('firewall')]);
+		return Promise.all([readConfig(), uci.load('firewall')]);
 	},
 
-	render() {
-		const m = new form.Map('dynamic_ipsets', 'Dynamic IP Sets',
+	handleSave: null,
+	handleReset() { window.location.reload(); },
+
+	async handleSaveApply() {
+		await this.editor.save();
+		const data = Object.create(null);
+		for (const section of this.editor.data.sections('json')) {
+			const item = data[section['.name']] = { '.type': section['.type'] };
+			for (const key of Object.keys(section))
+				if (!key.startsWith('.') && !key.startsWith('_') && section[key] !== '' &&
+				    (!Array.isArray(section[key]) || section[key].length))
+					item[key] = section[key];
+		}
+		const submit = async confirmed => {
+			try {
+				const result = await saveConfig(this.base, JSON.stringify(data), confirmed);
+				if (!result.ok) throw new Error(result.error || 'Signing failed');
+				window.location.reload();
+			} catch (e) {
+				ui.addNotification(null, E('p', {}, [document.createTextNode(e.message)]));
+			}
+		};
+		if (!this.blocked.length) return submit(false);
+		ui.showModal('Review and re-sign configuration', [
+			warning(this.blocked),
+			E('p', {}, 'Check every set, failure policy and DNS server below. Confirming authorizes this entire configuration, including deletions.'),
+			E('pre', { style: 'max-height:45vh;overflow:auto' }, [document.createTextNode(JSON.stringify(data, null, 2))]),
+			E('div', { class: 'right' }, [
+				E('button', { class: 'btn', click: ui.hideModal }, 'Cancel'), ' ',
+				E('button', { class: 'btn cbi-button-negative', click: () => { ui.hideModal(); return submit(true); } }, 'Confirm and re-sign')
+			])
+		]);
+	},
+
+	render([response]) {
+		if (!response.base) throw new Error('Cannot read signed configuration');
+		this.base = response.base;
+		const [config, blocked] = JSON.parse(response.base);
+		this.blocked = blocked;
+		const model = { settings: [{ ...config.global, '.name': 'global' }], set: [] };
+		for (const [name, values] of Object.entries(config))
+			if (name !== 'global' && /^[a-z][a-z0-9_]{0,20}$/.test(name) && values['.type'] === 'set')
+				model.set.push({ ...values, '.name': name });
+		const m = this.editor = new form.JSONMap(model, 'Dynamic IP Sets',
 			'After Save & Apply, select the matching _v4_dyn or _v6_dyn set under Firewall → Port Forwards → Advanced Settings → Use ipset. Empty and disabled sets match no sources.');
+		m.readonly = L.hasViewPermission() === false;
 		const sets = m.section(form.GridSection, 'set', 'Source sets',
 			'Use 1–21 lowercase letters, digits or underscores, starting with a letter.');
 		sets.anonymous = false;
@@ -89,7 +151,7 @@ return view.extend({
 		sets.sectiontitle = id => id + ' [dyn]';
 		const add = sets.handleAdd, remove = sets.handleRemove;
 		sets.handleAdd = function(ev, name) {
-			if (!/^[a-z][a-z0-9_]{0,20}$/.test(name) || uci.get('dynamic_ipsets', name))
+			if (!/^[a-z][a-z0-9_]{0,20}$/.test(name) || m.data.get('json', name))
 				return ui.addNotification(null, E('p', {}, 'Invalid or duplicate set name.'));
 			const names = [name + '_v4_dyn', name + '_v6_dyn'];
 			if (uci.sections('firewall').some(s => names.includes(s.name) || names.some(n => s['.name'] === 'dips_' + n)))
@@ -132,10 +194,10 @@ return view.extend({
 			o.value(code, countryName(code));
 		o = sets.option(form.DummyValue, '_countries', 'Countries');
 		o.modalonly = false;
-		o.cfgvalue = id => L.toArray(uci.get('dynamic_ipsets', id, 'country')).join(', ') || '—';
+		o.cfgvalue = id => L.toArray(m.data.get('json', id, 'country')).join(', ') || '—';
 		o = sets.option(form.DummyValue, '_count', 'Entries');
 		o.modalonly = false;
-		o.cfgvalue = id => String(L.toArray(uci.get('dynamic_ipsets', id, 'entry')).length);
+		o.cfgvalue = id => String(L.toArray(m.data.get('json', id, 'entry')).length);
 
 		const dns = m.section(form.NamedSection, 'global', 'settings', 'DNS settings',
 			'The backup receives queries only if the primary does not respond. A and AAAA records refresh independently.');
@@ -161,6 +223,6 @@ return view.extend({
 		const panel = E('div', { style: 'overflow-x:auto' });
 		poll.add(() => statusPanel(panel), 3);
 		return Promise.all([m.render(), statusPanel(panel)]).then(([formNode]) =>
-			E('div', {}, [formNode, E('h3', {}, 'Live status'), panel]));
+			E('div', {}, [...(blocked.length ? [warning(blocked)] : []), formNode, E('h3', {}, 'Live status'), panel]));
 	}
 });

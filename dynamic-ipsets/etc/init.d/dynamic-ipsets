@@ -5,6 +5,7 @@ USE_PROCD=1
 
 start_service() {
 	mkdir -p /var/run/dynamic-ipsets
+	chmod 0700 /var/run/dynamic-ipsets
 	procd_open_instance worker
 	procd_set_param command /usr/bin/ucode /usr/share/dynamic-ipsets/main.uc
 	procd_set_param respawn 3600 5 0

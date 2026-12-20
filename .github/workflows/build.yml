@@ -23,12 +23,13 @@ jobs:
             tar xzf source.tgz --strip-components=1 -C "$4"
           }
           fetch openwrt/libubox 859f7dc923ed3bc9c4f33f8acbd4487fcf1d0bf7 40ab177efbe89d7a9ff64c11a684689b5e20cc43afe0af663c40ae6218f35055 libubox
+          fetch openwrt/usign c4c72b1b07945ee192361dc751291a7c98d6adcd d647f4978f56a159fe29c6888fadb1c008d0be52168c3215338f14bc47a3ae25 usign
           fetch openwrt/uci 74f6277aabffc943d026f406df57c22595134c42 cb6d18d21b23f9416e8ebbfb5ee1f598ca8ff3f127da8f4ca2008b4e06b77ed5 uci
           # Pin the compiler shipped in v25.12.6. Newer parsers accept incompatible exports.
           fetch jow-/ucode 85922056ef7abeace3cca3ab28bc1ac2d88e31b1 54dda1e8a2757710c285659e42336f5054f1825f20d01a4016245bbf877f6da7 ucode
           fetch openwrt/firewall4 b6e5157527d361f99ad52eaa6da273cb0f2dfd59 1d7a745275930823e06ae3ae9efc430da9c2a99ac90f81cfaab7e44f307f4371 firewall4
           fetch alpinelinux/apk-tools v3.0.5 8795712ce02457d29c0beb18f82851b408d1d47f98a0cbbbd33ab5ea496f665d apk-tools
-          for p in libubox uci ucode; do
+          for p in libubox uci ucode usign; do
             cmake -S "$p" -B "$p/build" -DCMAKE_INSTALL_PREFIX="$CMAKE_PREFIX_PATH" -DBUILD_LUA=OFF -DBUILD_EXAMPLES=OFF -DUCI_SUPPORT=ON
             cmake --build "$p/build" --parallel 2 --target install
           done
@@ -47,6 +48,7 @@ jobs:
           sh tests/firewall.sh "$RUNNER_TEMP/firewall4"
           python3 tests/dns.py
           python3 tests/watchdog.py
+          python3 tests/signatures.py
           sh tests/countries.sh
       - name: Build packages
         run: ./build.sh
