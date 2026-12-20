@@ -1,6 +1,8 @@
 # Dynamic IP Sets for OpenWrt
 
-**Restrict a port forward to trusted source IPs, even when those IPs change.** This LuCI app for OpenWrt 25.12+ uses DynDNS names to maintain a source IP allowlist (whitelist) for firewall4.
+**Restrict a port forward to trusted source IPs, DynDNS names or networks registered in selected countries.** This LuCI app for OpenWrt 25.12+ maintains IPv4 and IPv6 source allowlists for firewall4. It tracks changing DynDNS addresses and refreshes country networks daily. A source only needs to match one entry, so adding a country allows all its listed networks alongside your individual entries.
+
+> **Consider using banIP alongside Dynamic IP Sets**, especially when allowing entire countries. Check that the relevant banIP feeds cover inbound forwarded traffic (WAN-Forward). If banIP drops a connection, it stays blocked even when the source matches this app’s allowlist. Check banIP’s own allowlist for exceptions.
 
 For example, you want to reach a service at home from your office. Your office ISP changes your public IP periodically. Point a DynDNS name such as `office.example.net` at the **office's public IP** and add that name to a set on your home router. When the DNS record changes, the router updates the allowed sources automatically. The port forward and its destination stay the same.
 
