@@ -28,9 +28,11 @@ if grep -q "^get element" "$R/command"; then exit 1; fi
 cat "$R/command" >> "$R/log"' > "$root/nft"
 chmod +x "$root/fw4" "$root/nft"
 ucode "$root/sign.uc" init
-resign() {
-	ucode "$root/sign.uc" call read | jq '{base,data:(.base|fromjson|.[0]|tojson),confirm:true}' |
-		ucode "$root/sign.uc" call save | jq -e .ok
+save_config() {
+	ucode "$root/sign.uc" call read | jq --arg action "$1" '
+		{base,data:(.base|fromjson|.[0]|
+			if $action == "disable" then .home.enabled = "0" else del(.home) end|tojson),confirm:false}' |
+		ucode "$root/sign.uc" call save
 }
 ucode "$root/main.uc" &
 pid=$!
@@ -42,19 +44,21 @@ grep -q 'home_v6_dyn { 2001:db8::1 }' "$root/log"
 # The nft stub models an empty set after a firewall reload.
 sleep 5
 test "$(grep -c 'add element' "$root/log")" = 4
-echo "	option enabled '0'" >> "$root/dynamic_ipsets"
-resign
+save_config disable | jq -e .ok
 kill -HUP "$pid"
 sleep 2
 test "$(grep -c 'add element' "$root/log")" = 4
 test "$(grep -c 'flush set' "$root/log")" = 6
 echo "config rule
 	option ipset '!home_v4_dyn src'" >> "$root/firewall"
-sed -i '/config set /,$d' "$root/dynamic_ipsets"
-resign
+save_config delete | jq -e '.error == "Remove the firewall reference first"'
+grep -q 'dips_home_v4_dyn' "$root/firewall"
+grep -q 'dips_home_v6_dyn' "$root/firewall"
+sed -i '/^config rule/,$d' "$root/firewall"
+save_config delete | jq -e .ok
 kill -HUP "$pid"
 sleep 2
-grep -q 'dips_home_v4_dyn' "$root/firewall"
+! grep -q 'dips_home_v4_dyn' "$root/firewall" || exit 1
 ! grep -q 'dips_home_v6_dyn' "$root/firewall" || exit 1
 grep -q "destroy set inet fw4 home_v6_dyn" "$root/log"
 grep -q 'outside_v4_dyn' "$root/firewall"
