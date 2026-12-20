@@ -16,13 +16,15 @@ Run this one-liner as root on OpenWrt 25.12+. It downloads the public signing ke
 (set -e; f=https://chackl1990.github.io/openwrt-dynamic-ipsets; k=dynamic-ipsets.pem; i=$f/25.12/packages.adb; mkdir -p /etc/apk/keys /etc/apk/repositories.d; if [ ! -s /etc/apk/keys/$k ]; then d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; wget -T 15 -O "$d/$k" "$f/$k"; wget -T 15 -O "$d/packages.adb" "$i"; apk --keys-dir "$d" verify "$d/packages.adb"; cp "$d/$k" /etc/apk/keys/; fi; echo "$i" > /etc/apk/repositories.d/dynamic-ipsets.list; apk -U add dynamic-ipsets luci-app-dynamic-ipsets)
 ```
 
-**After installing or updating, wait a few seconds, then press Shift + F5 to fully reload LuCI.** Sign in again if prompted and open **Network → Dynamic IP Sets**. The installer clears the LuCI menu cache and restarts running rpcd and uhttpd services after APK finishes. This briefly interrupts web access and may end existing LuCI sessions.
+**After installing or updating, wait a few seconds, then press Shift + F5 to fully reload LuCI.** Sign in again if prompted and open **Network → Dynamic IP Sets**. The first installation clears the LuCI menu cache and restarts running rpcd and uhttpd services after APK finishes. This briefly interrupts web access and may end existing LuCI sessions.
 
 The Dynamic IP Sets service starts automatically. Your router also needs its standard OpenWrt feeds for dependencies such as `ucode-mod-socket`.
 
 If you installed local APKs previously, run the same command once to register both package names with the feed. The command keeps an existing key. A key change will cause signature verification to fail. Verify the change with the maintainer before replacing a trusted key.
 
 ## Update
+
+Upgrades restart Dynamic IP Sets and clear the LuCI menu cache. They leave uhttpd running and preserve LuCI sessions when the app permissions are unchanged. If permissions change or the previous permissions cannot be verified, the upgrade restarts rpcd and you may need to sign in again.
 
 Refresh the package lists under **System → Software** in LuCI to see available upgrades, or run this over SSH:
 

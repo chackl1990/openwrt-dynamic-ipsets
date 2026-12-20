@@ -6,6 +6,33 @@ if [ "$APK_SCRIPT" = post-deinstall ]; then
 	exit $?
 fi
 
+if [ "$APK_SCRIPT" = post-upgrade ]; then
+	old=/var/run/dynamic-ipsets-acl.previous
+	acl=/usr/share/rpcd/acl.d/luci-app-dynamic-ipsets.json
+	# Compare permission sets, ignoring descriptions, formatting and ordering.
+	# Reload permissions conservatively if the previous ACL cannot be verified.
+	if [ -f "$old" ] && ucode -e '
+		import { readfile } from "fs";
+		function normalize(value) {
+			if (type(value) == "array") return sort(map(value, normalize));
+			if (type(value) != "object") return value;
+			let result = {};
+			for (let key in sort(keys(value))) result[key] = normalize(value[key]);
+			return result;
+		}
+		function permissions(path) {
+			let acl = json(readfile(path));
+			for (let name, group in acl) delete group.description;
+			return sprintf("%J", normalize(acl));
+		}
+		exit(permissions(ARGV[0]) === permissions(ARGV[1]) ? 0 : 1);
+	' "$old" "$acl"; then
+		rm -f "$old"
+		exit 0
+	fi
+	rm -f "$old"
+fi
+
 # Let apk finish and LuCI send the HTTP response before restarting its servers.
 # Detach all streams so apk never waits for the background job.
 parent=$PPID
@@ -16,6 +43,7 @@ parent=$PPID
 	done
 	sleep 3
 	for service in /etc/init.d/rpcd /etc/init.d/uhttpd; do
+		[ "$APK_SCRIPT" = post-install ] || [ "$service" = /etc/init.d/rpcd ] || continue
 		[ -x "$service" ] && "$service" running || continue
 		"$service" restart || logger -t dynamic-ipsets "Failed to restart $service"
 	done

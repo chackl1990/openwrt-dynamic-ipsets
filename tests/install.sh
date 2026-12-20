@@ -12,6 +12,8 @@ extract_hook() {
 		active && !/^    / { exit }
 		active { print substr($0, 5) }
 	' "$root/dump" | sed -e "s|/etc/init.d/|$root/|g" \
+		-e "s|/var/run/dynamic-ipsets-acl.previous|$root/previous|g" \
+		-e "s|/usr/share/rpcd/acl.d/luci-app-dynamic-ipsets.json|$root/acl|g" \
 		-e "s|/tmp/luci-indexcache|$root/luci-indexcache|g" \
 		-e "s|/proc/[^/]*/comm|$root/comm|g" > "$root/$3"
 	grep -q '^#!/bin/sh' "$root/$3"
@@ -31,7 +33,11 @@ STUB
 done
 
 version=${VERSION:-$(sed -n 's/^version=.*:-\(.*\)}/\1/p' build.sh)}
-for action in post-install post-upgrade; do
+acl=luci-app-dynamic-ipsets/root/usr/share/rpcd/acl.d/luci-app-dynamic-ipsets.json
+extract_hook "dist/luci-app-dynamic-ipsets-$version.apk" pre-upgrade before
+for scenario in install identical reordered changed missing; do
+	action=post-upgrade
+	if [ "$scenario" = install ]; then action=post-install; fi
 	export APK_SCRIPT="$action"
 	extract_hook "dist/dynamic-ipsets-$version.apk" "$action" backend
 	extract_hook "dist/luci-app-dynamic-ipsets-$version.apk" "$action" ui
@@ -45,12 +51,21 @@ for action in post-install post-upgrade; do
 		touch "$root/uhttpd.up"
 	else
 		touch "$root/dynamic-ipsets.up"
-		rm "$root/uhttpd.up"
+		cp "$acl" "$root/acl"
+		case "$scenario" in
+			reordered) jq -c 'to_entries | map(.value.description = "Other label" | .value.read.uci |= reverse) | from_entries' "$acl" > "$root/acl" ;;
+			changed) jq 'del(.[].write)' "$acl" > "$root/acl" ;;
+			missing) rm "$root/acl" ;;
+		esac
+		echo stale > "$root/previous"
+		APK_SCRIPT=pre-upgrade sh "$root/before"
+		cp "$acl" "$root/acl"
 	fi
 	sh "$root/backend"
 	echo apk > "$root/comm"
 	sh "$root/ui"
 	test ! -e "$root/luci-indexcache.test"
+	test ! -e "$root/previous"
 	test "$(head -1 "$root/log")" = 'dynamic-ipsets enable'
 	test "$(wc -l < "$root/log")" -eq 2
 	echo finished > "$root/comm"
@@ -59,10 +74,13 @@ for action in post-install post-upgrade; do
 		expected='dynamic-ipsets start
 rpcd restart
 uhttpd restart'
-	else
+	elif [ "$scenario" = changed ] || [ "$scenario" = missing ]; then
 		expected='dynamic-ipsets restart
 rpcd restart'
+	else
+		expected='dynamic-ipsets restart'
 	fi
+	echo "$scenario"
 	cat "$root/log"
 	test "$(tail -n +2 "$root/log")" = "$expected"
 done

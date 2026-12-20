@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-version=${VERSION:-1.2.1-r1}
+version=${VERSION:-1.2.2-r1}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/etc" "$work/ui/www" "$work/service" dist
@@ -30,6 +30,7 @@ package dynamic-ipsets service 'firewall4 ucode ucode-mod-fs ucode-mod-uci ucode
 	--script pre-deinstall:packaging/remove
 package luci-app-dynamic-ipsets ui "dynamic-ipsets=$version luci-base rpcd-mod-file" \
 	'LuCI administration for Dynamic IP Sets' \
+	--script pre-upgrade:packaging/luci-pre-upgrade \
 	--script post-install:packaging/luci --script post-upgrade:packaging/luci \
 	--script post-deinstall:packaging/luci
 (cd dist && sha256sum "dynamic-ipsets-$version.apk" "luci-app-dynamic-ipsets-$version.apk" > SHA256SUMS)

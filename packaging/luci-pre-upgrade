@@ -1,0 +1,10 @@
+#!/bin/sh
+[ -z "$IPKG_INSTROOT" ] || exit 0
+
+# apk runs the incoming package's pre-upgrade hook before replacing files.
+# Use the root-owned runtime directory and discard any interrupted upgrade.
+old=/var/run/dynamic-ipsets-acl.previous
+rm -f "$old" || exit 1
+acl=/usr/share/rpcd/acl.d/luci-app-dynamic-ipsets.json
+[ -f "$acl" ] || exit 0
+cp "$acl" "$old"
