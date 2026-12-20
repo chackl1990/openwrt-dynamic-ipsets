@@ -46,6 +46,7 @@ jobs:
           sh tests/smoke.sh
           sh tests/firewall.sh "$RUNNER_TEMP/firewall4"
           python3 tests/dns.py
+          python3 tests/watchdog.py
           sh tests/countries.sh
       - name: Build packages
         run: ./build.sh

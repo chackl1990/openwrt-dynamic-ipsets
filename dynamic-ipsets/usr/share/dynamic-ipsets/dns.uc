@@ -81,7 +81,7 @@ function decode(packet, q) {
 		if (rr.ttl < ttl) ttl = rr.ttl;
 		push(addresses, rr.value);
 	}
-	return length(addresses) ? { addresses, ttl } : { error: 'No address records' };
+	return length(addresses) ? { addresses, ttl } : { addresses, nodata: true };
 }
 
 function begin(q, server, timeout, now) {

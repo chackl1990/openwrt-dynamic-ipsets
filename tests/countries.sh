@@ -70,3 +70,20 @@ tick({ AT: c }, 259200, 'unused');
 assert(!c.blocks);
 UC
 ucode expiry.uc
+cat > policy.uc <<'UC'
+import { failedEmpty } from './model.uc';
+import { refresh } from './countries.uc';
+let c = { code: 'AT' };
+let g = { enabled: true, countries: [c], queries: [] };
+assert(!failedEmpty(g, 4, 1));
+refresh(c, null, 10, 'Download failed');
+refresh(c, null, 3610, 'Download failed');
+assert(!failedEmpty(g, 4, 259209));
+assert(failedEmpty(g, 4, 259210));
+g.enabled = false;
+assert(!failedEmpty(g, 4, 259210));
+g.enabled = true;
+refresh(c, { '4': { count: 1 }, '6': { count: 0 } }, 259220);
+assert(!failedEmpty(g, 6, 259221));
+UC
+ucode policy.uc

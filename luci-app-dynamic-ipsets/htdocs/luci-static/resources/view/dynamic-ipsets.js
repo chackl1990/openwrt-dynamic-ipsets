@@ -39,10 +39,19 @@ function validateEntry(section, value) {
 
 function statusPanel(panel) {
 	return fs.read('/var/run/dynamic-ipsets/status.json').then(JSON.parse).then(data => {
+		const alerts = [];
 		const rows = [E('tr', { class: 'tr table-titles' },
 			['Set', 'Active entries', 'State', 'DNS name or country', 'Type', 'Addresses or networks', 'TTL', 'Next attempt', 'Last success', 'Resolver']
 				.map(label => E('th', { class: 'th' }, label)))];
 		for (const [id, set] of Object.entries(data.sets)) {
+			for (const [family, policy] of Object.entries(set.fallback || {})) {
+				const open = policy === 'allow';
+				alerts.push(E('div', { class: open ? 'alert-message error' : 'alert-message warning',
+					role: 'alert', style: open ? 'background:#a31515;color:white;padding:0.75em' : '' },
+					[document.createTextNode(id + ' [dyn] IPv' + family + ' — ' +
+						(data.watchdog ? 'Watchdog' : 'Source failure') +
+						(open ? ' — ALLOW ALL: any source can match this set.' : ' — Block all'))]));
+			}
 			const sources = set.dns.concat((set.countries || []).map(c => ({
 				host: countryName(c.code), country: true, updated: c.updated,
 				addresses: c.v4 || c.v6 ? [c.v4 + ' IPv4', c.v6 + ' IPv6'] : [],
@@ -51,7 +60,8 @@ function statusPanel(panel) {
 			for (const q of sources.length ? sources : [{}]) {
 				const state = set.error || (!set.enabled ? 'Disabled' :
 					q.error ? q.error + (q.addresses.length ? ' (stale)' : '') :
-					q.host && !q.updated ? (q.country ? 'Downloading' : 'Resolving') : 'Active');
+					q.host && !q.updated ? (q.country ? 'Downloading' : 'Resolving') :
+					q.family && !q.addresses.length ? 'No records' : 'Active');
 				const cells = [id + ' [dyn]', String(set.count), state, q.host, q.country ? 'Country' : q.family && (q.family === 4 ? 'A' : 'AAAA'),
 					q.addresses?.join(', '), q.ttl != null && q.ttl + ' s',
 					q.remaining != null && q.remaining + ' s', q.updated && new Date(q.updated * 1000).toLocaleString(), q.server];
@@ -59,7 +69,7 @@ function statusPanel(panel) {
 					E('td', { class: 'td' }, [document.createTextNode(v || '—')]))));
 			}
 		}
-		panel.replaceChildren(E('p', {}, 'Router snapshot: ' + new Date(data.timestamp * 1000).toLocaleString()),
+		panel.replaceChildren(...alerts, E('p', {}, 'Router snapshot: ' + new Date(data.timestamp * 1000).toLocaleString()),
 			rows.length > 1 ? E('table', { class: 'table' }, rows) : E('p', {}, 'No sets configured.'));
 	}).catch(() => { panel.textContent = 'Service status unavailable.'; });
 }
@@ -99,6 +109,16 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 		sets.option(form.Value, 'description', 'Description');
+		o = sets.option(form.ListValue, 'failure_policy', 'Failure policy',
+			'Applies separately to IPv4 and IPv6 after all usable sources for that family are lost to errors. Disabled and intentionally empty sets stay closed.');
+		o.value('block', 'Block all (default)');
+		o.value('allow', 'Allow all');
+		o.default = 'block';
+		o.rmempty = false;
+		o = sets.option(form.DummyValue, '_risk', 'Security warning');
+		o.modalonly = true;
+		o.depends('failure_policy', 'allow');
+		o.cfgvalue = () => 'Allow all can expose every port forward using this set to the entire Internet during a source or service failure.';
 		o = sets.option(form.DynamicList, 'entry', 'Addresses, networks, ranges and DNS names',
 			'Examples: 10.1.0.1, 10.0.0.1/24, 10.0.0.1-10.0.1.253, 2001:db8::/64, any.dyndns.example');
 		o.validate = validateEntry;

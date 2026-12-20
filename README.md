@@ -57,6 +57,23 @@ The router trusts the aggregated IPverse `country-ip-blocks` data (CC0 1.0), bas
 - Failed or invalid downloads retry hourly. Cached networks expire 72 hours after the last success. The cache lives in RAM. After a service restart, country networks are absent until downloaded and validated again. Other sources remain eligible.
 - Large lists can contain tens of thousands of prefixes. Check free RAM on small routers, especially when using the same country in multiple firewall sets.
 
+## Failure policy
+
+Open **Network → Dynamic IP Sets → Edit → Failure policy**. Each set has one policy, evaluated independently for IPv4 and IPv6. Existing and new sets default to **Block all**.
+
+- **Block all** leaves the affected family empty when all usable sources are gone.
+- **Allow all** temporarily inserts `0.0.0.0/0` or `::/0` if a source failure leaves that family empty. **Every port forward using that set may become reachable from the entire Internet.** Other firewall restrictions still apply. Keep Block all unless you accept this risk.
+
+A single failing source cannot widen access while another address, network or retained result still matches that family. The service waits for pending sources and their retention periods. DNS failures use **Keep stale addresses** (one hour by default). Country data expires 72 hours after the last success, or 72 hours after the first failure if no download has succeeded. Disabled, deliberately empty and invalid sets stay closed. Initial loading does not trigger Allow all. A successful DNS response without AAAA records leaves an IPv4-only host with no IPv6 access.
+
+The service removes the fallback as soon as normal results return. **Live status** shows the affected IP version and highlights active Allow all in red. The system log records activation and recovery. Changes affect new connections. Established connections can persist.
+
+### Worker watchdog
+
+A separate procd instance checks the worker heartbeat every 30 seconds. After at least 90 seconds without a heartbeat it requests a worker restart. If the worker has not recovered by the next check, the watchdog takes over the managed sets once the worker releases its lock. This service failure follows its own timer, independent of DNS and country retention.
+
+The watchdog permits Allow all only for a previously populated family with unchanged sources and explicit Allow all still enabled. Otherwise it empties the managed set. A normal service stop flushes both families. The watchdog needs working procd, UCI and nftables. If the firewall cannot accept updates, previous kernel entries may persist.
+
 ## Uninstall over SSH
 
 First disable or delete the affected forwards. Removing a source restriction from an enabled forward can expose the service to everyone. Remove all references to the managed sets, then delete the sets in **Network → Dynamic IP Sets** and click **Save & Apply**. This lets the running service remove its firewall definitions.
@@ -94,7 +111,7 @@ Global settings live in `/etc/config/dynamic_ipsets`. The two record types are i
 | Retry | 60 seconds | Per failed name and record type |
 | Keep stale addresses | 3600 seconds | From the first failed lookup in an uninterrupted failure period. Zero removes immediately. |
 
-A successful answer replaces the entire previous address list for that family. Negative answers, including empty AAAA results on IPv4-only hosts, enter retry mode without contacting the backup. The client requests EDNS responses up to 1232 bytes. Truncated replies count as failures. There is no TCP retry. The in-memory cache is lost on service restart or reboot.
+A successful answer replaces the entire previous address list for that family. A successful empty response (NODATA) clears that family and is checked again after the retry interval or custom refresh interval. NXDOMAIN and other DNS errors enter failure handling without contacting the backup. The client requests EDNS responses up to 1232 bytes. Truncated replies count as failures. There is no TCP retry. The in-memory cache is lost on service restart or reboot.
 
 ## Firewall lifecycle
 
@@ -119,6 +136,7 @@ Run `./build.sh` with apk-tools 3.0.5 on Linux. Override `VERSION` to build a ne
 ucode tests/model.uc
 sh tests/smoke.sh
 python3 tests/dns.py
+python3 tests/watchdog.py
 sh tests/countries.sh
 sh tests/firewall.sh /path/to/firewall4
 ```

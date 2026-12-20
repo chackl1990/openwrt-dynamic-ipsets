@@ -48,7 +48,7 @@ function update(q, result, now, options) {
 		q.addresses = result.addresses;
 		q.ttl = result.ttl;
 		q.updated = q.checked;
-		q.due = now + (options.minutes ? options.minutes * 60 : q.ttl);
+		q.due = now + (options.minutes ? options.minutes * 60 : result.nodata ? options.retry : q.ttl);
 	}
 }
 
@@ -65,4 +65,22 @@ function referenced(section, name) {
 	return false;
 }
 
-export { parseEntry, update, expire, referenced };
+// A successful empty answer is neutral. Wait for every pending source and
+// every retention period before relaxing a family with no usable members.
+function failedEmpty(group, family, t) {
+	if (!group?.enabled || group.error) return false;
+	let failed = false;
+	for (let q in group.queries) {
+		if (q.family != family) continue;
+		if (q.error && q.failed != null && t >= q.failed + group.grace) failed = true;
+		else if (q.error || !q.updated) return false;
+	}
+	for (let c in group.countries) {
+		if (c.blocks) continue;
+		if (!c.error || c.expires == null || t < c.expires) return false;
+		failed = true;
+	}
+	return failed;
+}
+
+export { failedEmpty, parseEntry, update, expire, referenced };

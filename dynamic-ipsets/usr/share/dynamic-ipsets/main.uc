@@ -1,5 +1,6 @@
 import { cursor } from 'uci';
-import { writefile, rename, unlink } from 'fs';
+import { unlink } from 'fs';
+import { acquire, snapshot, save, transitions } from './status.uc';
 import { parseEntry, expire, update } from './model.uc';
 import { reconcile, sync } from './firewall.uc';
 import { begin, receive } from './dns.uc';
@@ -8,6 +9,9 @@ import { tick } from './countries.uc';
 let countries = {};
 const config = 'dynamic_ipsets';
 const statusFile = '/var/run/dynamic-ipsets/status.json';
+let lock = acquire(statusFile);
+if (!lock) die('Another process owns the firewall sets');
+let previous = snapshot(statusFile);
 let running = true, reload = true, pending = [], cache = {}, groups, targets, options;
 signal('SIGTERM', () => { running = false; });
 signal('SIGHUP', () => { reload = true; });
@@ -38,7 +42,9 @@ function configure() {
 	db.foreach(config, 'set', s => {
 		let key = s['.name'];
 		if (!match(key, /^[a-z][a-z0-9_]{0,20}$/)) return;
-		let group = groups[key] = { enabled: s.enabled != '0', entries: [], queries: [] };
+		let group = groups[key] = { enabled: s.enabled != '0', entries: [], queries: [],
+			allow: s.failure_policy === 'allow', grace: options.grace,
+			sources: [s.entry, s.country] };
 		for (let raw in (type(s.entry) == 'string' ? [s.entry] : s.entry)) {
 			let e = parseEntry(raw);
 			if (!e) group.error = 'Invalid entry: ' + raw;
@@ -89,13 +95,16 @@ function configure() {
 function publish(t) {
 	let status = {};
 	for (let key, g in groups) {
-		let error = g.error, count = 0;
+		let error = g.error, count = 0, fallback = {}, armed = {};
 		for (let name in g.names) {
 			if (!targets[name].ok) error = 'Cannot update ' + name;
-			count += targets[name].count || 0;
+			let target = targets[name];
+			count += target.count || 0;
+			if (target.fallback) fallback[target.family] = target.fallback;
+			if (target.ok && target.count && g.allow) armed[target.family] = true;
 		}
 		status[key] = {
-			enabled: g.enabled, error, count, names: g.names,
+			enabled: g.enabled, error, count, names: g.names, fallback, armed, sources: g.sources,
 			countries: map(g.countries, c => ({
 				code: c.code, updated: c.updated, error: c.error,
 				v4: c.blocks?.[4].count || 0, v6: c.blocks?.[6].count || 0
@@ -107,8 +116,10 @@ function publish(t) {
 			}))
 		};
 	}
-	if (writefile(statusFile + '.new', sprintf('%J', { timestamp: time(), sets: status })))
-		rename(statusFile + '.new', statusFile);
+	let current = { heartbeat: int(t), sets: status };
+	transitions(previous, current);
+	save(statusFile, current);
+	previous = current;
 }
 
 function start(q, server, t) {
@@ -141,7 +152,7 @@ while (running) {
 		if (q.due > t && q.due-t < wait) wait = q.due-t;
 	}
 	for (let name, target in targets)
-		if (target.last != null || t >= check) sync(name, target, t >= check);
+		if (target.last != null || t >= check) sync(name, target, t >= check, t);
 	if (t >= check) check = t+5;
 	if (t >= report) {
 		publish(t);
@@ -167,4 +178,5 @@ while (running) {
 	}
 }
 for (let name in targets) sync(name, {}, false);
+transitions(previous, { sets: {} });
 unlink(statusFile);

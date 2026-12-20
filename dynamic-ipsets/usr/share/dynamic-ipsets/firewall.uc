@@ -1,5 +1,5 @@
 import { popen } from 'fs';
-import { referenced } from './model.uc';
+import { referenced, failedEmpty } from './model.uc';
 
 function reconcile(db, groups) {
 	let existing = {}, names = {}, refs = [], owned = {}, targets = {};
@@ -71,7 +71,7 @@ function apply(batch) {
 	return p.close() == 0 && written == length(batch);
 }
 
-function sync(name, target, check) {
+function sync(name, target, check, t) {
 	let values = members(target), data = join(', ', values);
 	let set = 'inet fw4 ' + name;
 	let count = length(values), parts = data ? [data] : [], versions = [];
@@ -82,7 +82,13 @@ function sync(name, target, check) {
 		push(versions, c.expires);
 		count += block.count;
 	}
-	let signature = data + '|' + join(',', versions);
+	let failed = !count && failedEmpty(target.group, target.family, t);
+	let policy = failed ? (target.group.allow ? 'allow' : 'block') : null;
+	if (policy == 'allow') {
+		push(parts, target.family == 4 ? '0.0.0.0/0' : '::/0');
+		count = 1;
+	}
+	let signature = data + '|' + join(',', versions) + '|' + (policy || '');
 	if (target.last === signature) {
 		if (!check) return;
 		// Stop reading as soon as nft prints the first element of a large set.
@@ -104,7 +110,18 @@ function sync(name, target, check) {
 	target.ok = apply(batch);
 	target.count = target.ok ? count : 0;
 	target.last = target.ok ? signature : null;
-	if (!target.ok && count) apply(flush);
+	if (target.ok) target.fallback = policy;
+	else if (count && apply(flush)) target.fallback = null;
 }
 
-export { reconcile, members, sync };
+function emergency(name, family, allow) {
+	let set = 'inet fw4 ' + name;
+	let flush = 'flush set ' + set + '\n';
+	let prefix = family == 4 ? '0.0.0.0/0' : '::/0';
+	if (!allow) return apply(flush);
+	if (apply(flush + 'add element ' + set + ' { ' + prefix + ' }\n')) return true;
+	apply(flush);
+	return false;
+}
+
+export { emergency, reconcile, members, sync };

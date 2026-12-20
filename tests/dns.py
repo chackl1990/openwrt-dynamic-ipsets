@@ -34,9 +34,11 @@ def answer(sock):
         for ip in addresses:
             raw = socket.inet_pton(socket.AF_INET if kind == 1 else socket.AF_INET6, ip)
             records.append(struct.pack('!HHHIH', 0xc00c, kind, 1, 1, len(raw)) + raw)
+        if mode == 'partial':
+            records = []
         if mode == 'negative':
             records = []
-        hdr = struct.pack('!HHHHH', 0x8180 if records else 0x8183, 1, len(records), 0, 0)
+        hdr = struct.pack('!HHHHH', 0x8180 if records or (mode == 'partial' and kind == 28) else 0x8183, 1, len(records), 0, 0)
         sock.sendto(data[:2] + hdr + question + b''.join(records), peer)
 
 
@@ -69,6 +71,13 @@ with tempfile.TemporaryDirectory() as tmp:
  option grace '2'
 config set 'test'
  list entry 'any.dyndns.example'
+config set 'open'
+ option failure_policy 'allow'
+ list entry 'any.dyndns.example'
+config set 'mixed'
+ option failure_policy 'allow'
+ list entry 'any.dyndns.example'
+ list entry '10.0.0.1'
 """)
     for name, cmd in [('nft', 'if [ "$1" = list ]; then echo "elements ="; else cat >> batch; fi'),
                       ('fw4', 'exit 0')]:
@@ -82,6 +91,19 @@ config set 'test'
         until(lambda: '192.0.2.1, 192.0.2.2' in log() and '2001:db8::1' in log())
         until(lambda: len(requests) >= 4)
         assert 0.9 <= requests[2][3] - requests[0][3] < 2
+        assert '/0' not in log()
+        def sets():
+            return json.loads(status.read_text())['sets']
+        mode = 'partial'
+        until(lambda: sets()['open']['dns'][0]['error'])
+        assert '/0' not in log()
+        until(lambda: sets()['open']['fallback'].get('4') == 'allow')
+        assert sets()['test']['fallback'] == {'4': 'block'}
+        assert sets()['mixed']['fallback'] == {}
+        assert 'open_v4_dyn { 0.0.0.0/0 }' in log() and '::/0' not in log()
+        mode = 'success'
+        until(lambda: sets()['open']['fallback'] == {} and sets()['open']['count'] == 3)
+        assert '/0' not in log().split('flush set inet fw4 open_v4_dyn')[-1]
         mode = 'negative'
         until(lambda: any(q['error'] for q in json.loads(status.read_text())['sets']['test']['dns']))
         assert '192.0.2.1' in log().split('flush set inet fw4 test_v4_dyn')[-1]

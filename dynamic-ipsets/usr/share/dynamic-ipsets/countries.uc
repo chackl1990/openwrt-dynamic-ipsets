@@ -6,6 +6,7 @@ let active = null;
 function refresh(c, blocks, t, error) {
 	if (!blocks) {
 		c.error = error;
+		c.expires ??= t + 3 * day;
 		c.due = t + 3600;
 		return;
 	}
