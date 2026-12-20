@@ -1,3 +1,5 @@
+import { matchesLocal } from './localdns.uc';
+
 // Canonicalize everything that can enter an nft batch.
 function parseEntry(value) {
 	let parts = split(value, /[\/-]/);
@@ -39,6 +41,7 @@ function parseEntry(value) {
 
 function update(q, result, now, options) {
 	q.checked = time();
+	q.onReload = false;
 	q.error = result.error;
 	if (q.error) {
 		q.failed ??= now;
@@ -48,7 +51,8 @@ function update(q, result, now, options) {
 		q.addresses = result.addresses;
 		q.ttl = result.ttl;
 		q.updated = q.checked;
-		q.due = now + (options.minutes ? options.minutes * 60 : result.nodata ? options.retry : q.ttl);
+		q.onReload = !options.minutes && matchesLocal(q, result);
+		q.due = q.onReload ? null : now + (options.minutes ? options.minutes * 60 : result.nodata ? options.retry : q.ttl);
 	}
 }
 

@@ -41,3 +41,24 @@ assert(length(members({ group: g, family: 4 })) == 1);
 g.enabled = false;
 assert(!length(members({ group: g, family: 4 })));
 print('Model and DNS packet tests passed\n');
+
+// A TTL of zero alone never identifies a local record.
+let local = { expected: ['2001:db8::1'], server: '::1' };
+let zero = { addresses: ['2001:db8::1'], ttl: 0 };
+opts.minutes = 0;
+update(local, zero, 10, opts);
+assert(local.onReload && local.due == null);
+update(local, { error: 'timeout' }, 11, opts);
+assert(!local.onReload && local.due == 71);
+update(local, { addresses: ['2001:db8::2'], ttl: 0 }, 12, opts);
+assert(!local.onReload && local.due == 12);
+update(local, { addresses: [], nodata: true }, 13, opts);
+assert(!local.onReload && local.due == 73);
+local.server = '1.1.1.1';
+update(local, zero, 14, opts);
+assert(!local.onReload && local.due == 14);
+local.server = '127.0.0.1';
+opts.minutes = 2;
+update(local, zero, 15, opts);
+assert(!local.onReload && local.due == 135);
+print('Local DNS, resolver, failure and custom interval tests passed\n');

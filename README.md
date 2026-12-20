@@ -107,9 +107,13 @@ Global settings live in `/etc/config/dynamic_ipsets`. The two record types are i
 | Primary | 127.0.0.1 | Numeric resolver address, UDP port 53 |
 | Backup | 1.1.1.1 | Used only on no response or transport failure. This may disclose internal names to the backup. Set both addresses equal to avoid external fallback. |
 | Timeout | 5 seconds | Per resolver |
-| Refresh | Automatic | Earliest TTL among returned addresses and CNAME chain, without a floor. A zero TTL can cause high query volume. Custom mode uses whole minutes instead. |
+| Refresh | Automatic | Earliest TTL among returned addresses and CNAME chain, without a floor. Zero TTL can cause high query volume except for verified local hostnames. Custom mode uses whole minutes instead. |
 | Retry | 60 seconds | Per failed name and record type |
 | Keep stale addresses | 3600 seconds | From the first failed lookup in an uninterrupted failure period. Zero removes immediately. |
+
+**Local hostnames.** In Automatic mode, the router checks static entries under **Network → DHCP and DNS → Hostnames** (UCI `domain` and `hostrecord`). When a loopback resolver (`127.0.0.1` or `::1`) returns the configured addresses with TTL 0, **Next attempt** shows **On config change**. The same applies to a successful empty answer for a family with no configured address. Each family is queried at service startup and on configuration reload, including **Save & Apply** for DHCP and DNS. After manual UCI edits, reload dnsmasq and then Dynamic IP Sets.
+
+A loopback resolver alone does not identify a static record. Other names follow their DNS TTL. Errors still retry, and a custom refresh interval overrides this behavior.
 
 A successful answer replaces the entire previous address list for that family. A successful empty response (NODATA) clears that family and is checked again after the retry interval or custom refresh interval. NXDOMAIN and other DNS errors enter failure handling without contacting the backup. The client requests EDNS responses up to 1232 bytes. Truncated replies count as failures. There is no TCP retry. The in-memory cache is lost on service restart or reboot.
 

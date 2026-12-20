@@ -64,7 +64,7 @@ function statusPanel(panel) {
 					q.family && !q.addresses.length ? 'No records' : 'Active');
 				const cells = [id + ' [dyn]', String(set.count), state, q.host, q.country ? 'Country' : q.family && (q.family === 4 ? 'A' : 'AAAA'),
 					q.addresses?.join(', '), q.ttl != null && q.ttl + ' s',
-					q.remaining != null && q.remaining + ' s', q.updated && new Date(q.updated * 1000).toLocaleString(), q.server];
+					q.onReload ? 'On config change' : q.remaining != null && q.remaining + ' s', q.updated && new Date(q.updated * 1000).toLocaleString(), q.server];
 				rows.push(E('tr', { class: 'tr' }, cells.map(v =>
 					E('td', { class: 'td' }, [document.createTextNode(v || '—')]))));
 			}

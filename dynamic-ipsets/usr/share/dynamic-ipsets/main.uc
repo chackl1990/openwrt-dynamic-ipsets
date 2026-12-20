@@ -4,6 +4,7 @@ import { acquire, snapshot, save, transitions } from './status.uc';
 import { parseEntry, expire, update } from './model.uc';
 import { reconcile, sync } from './firewall.uc';
 import { begin, receive } from './dns.uc';
+import { localRecords } from './localdns.uc';
 import { tick } from './countries.uc';
 
 let countries = {};
@@ -57,11 +58,17 @@ function configure() {
 				let id = e.host + '/' + family;
 				let q = next[id] ??= cache[id] || { host: e.host, family, addresses: [] };
 				q.due = 0;
+				q.onReload = false;
 				push(group.queries, q);
 			}
 		}
 	});
 	cache = next;
+	if (length(cache)) {
+		let records = localRecords(db, cache);
+		for (let id, q in cache)
+			q.expected = records[q.host]?.[q.family];
+	}
 	let plan = reconcile(db, groups);
 	let selected = {};
 	for (let key, group in groups) {
@@ -112,7 +119,7 @@ function publish(t) {
 			dns: map(g.queries, q => ({
 				host: q.host, family: q.family, addresses: q.addresses, updated: q.updated,
 				ttl: q.ttl, server: q.server, error: q.error,
-				remaining: q.due > t ? int(q.due-t+0.999) : 0
+				onReload: q.onReload, remaining: q.onReload ? null : q.due > t ? int(q.due-t+0.999) : 0
 			}))
 		};
 	}
