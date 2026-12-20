@@ -11,12 +11,26 @@ The app reads DNS records. Your remote network needs its own DynDNS updater. Any
 Connect to your OpenWrt router as root and paste this single line. It downloads both APKs from the latest stable GitHub release, checks their SHA-256 sums and installs them together.
 
 ```sh
-(set -e; d=$(mktemp -d /tmp/dynsets.XXXXXX); cd "$d"; url=https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/latest/download; wget -O SHA256SUMS "$url/SHA256SUMS"; while read -r hash file; do case "$file" in */*|*[!a-zA-Z0-9._-]*) exit 1;; *.apk) wget -O "$file" "$url/$file";; esac; done < SHA256SUMS; sha256sum -c SHA256SUMS; apk add --allow-untrusted ./dynamic-ipsets-*.apk ./luci-app-dynamic-ipsets-*.apk)
+(set -e; d=$(mktemp -d /tmp/dynsets.XXXXXX); cd "$d"; get() { wget -T 15 -O "$1" "https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/latest/download/$1" || { echo "Download failed: $1. Installation stopped." >&2; exit 1; }; }; get SHA256SUMS; while read -r hash file; do case "$file" in */*|*[!a-zA-Z0-9._-]*) exit 1;; *.apk) get "$file";; esac; done < SHA256SUMS; sha256sum -c SHA256SUMS; apk add --allow-untrusted ./dynamic-ipsets-*.apk ./luci-app-dynamic-ipsets-*.apk)
 ```
 
 **After installation, press Shift + F5 once to fully reload LuCI.** Open **Network → Dynamic IP Sets**. The service starts automatically.
 
 The APKs are unsigned. Only run this command if you trust this repository. The checksums verify the downloads. Your router needs access to its OpenWrt package feeds for missing dependencies such as `ucode-mod-socket`.
+
+### If wget stops at “Connecting”
+
+Press **Ctrl+C** if the old command is still running. Test the download on the router without installing anything. OpenWrt's wget uses a 15-second connection/request timeout here. A successful request prints two checksums and exits with status 0.
+
+```sh
+wget -T 15 -O - https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/latest/download/SHA256SUMS; echo "wget exit code: $?"
+```
+
+If GitHub is unreachable from the router, download the latest release ZIP on your computer, extract it and copy both APKs and `SHA256SUMS` to a new directory on the router. Run the following in that directory over SSH:
+
+```sh
+sha256sum -c SHA256SUMS && apk add --allow-untrusted ./dynamic-ipsets-*.apk ./luci-app-dynamic-ipsets-*.apk
+```
 
 ## Set up DynDNS whitelisting in LuCI
 
