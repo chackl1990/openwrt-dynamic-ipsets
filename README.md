@@ -120,6 +120,12 @@ sh packaging/setup-pages.sh
 
 The script generates a private key under `~/.config/openwrt-dynamic-ipsets/` if the Actions secret is missing, sets `APK_PRIVATE_KEY`, enables GitHub Pages with GitHub Actions as its source and starts the feed workflow. Keep the key backed up offline. Never commit it or share it in chat. The script reuses an existing secret and refuses to change an existing branch-based Pages site.
 
-The **Signed OpenWrt APK feed** workflow publishes the latest stable release on GitHub Pages. Upload both versioned APKs and their matching `SHA256SUMS` to the release draft before publishing. The workflow verifies the checksums, signs copies of both APKs and the index, then verifies and fetches both packages before deployment. Original GitHub release assets stay unchanged. Compare the public key fingerprint in the run summary with your local fingerprint on first deployment.
+### Publishing a stable release
 
-For an existing release or a release created by a workflow using `GITHUB_TOKEN`, run the feed workflow manually on `main`. Pre-releases do not replace the stable feed.
+Publishing a stable release or promoting a pre-release to stable starts **Stable APK release**. GitHub sends both `published` and `released` for direct stable publications, so the workflow listens only for `released`. Pre-releases leave the feed unchanged.
+
+On success, GitHub starts **Signed OpenWrt APK feed** on the default branch (`main`). Keep the `github-pages` environment restricted to `main`. The trigger has no token permissions. The feed workflow uses the scripts on `main` and downloads the latest stable release directly from GitHub.
+
+Upload both versioned APKs and their matching `SHA256SUMS` to the release draft before publishing. The workflow verifies the checksums, signs copies of both APKs and the index, then verifies and fetches both packages before deployment. Original GitHub release assets stay unchanged. Compare the public key fingerprint in the run summary with your local fingerprint on first deployment.
+
+To test the handoff without creating a release, run **Stable APK release** manually on `main`. To retry a deployment, run **Signed OpenWrt APK feed** on `main`. If another workflow publishes with the built-in `GITHUB_TOKEN`, GitHub suppresses the release event. In that case, explicitly dispatch `feed.yml` on `main` after publication.

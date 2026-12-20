@@ -1,0 +1,22 @@
+name: Stable APK release
+on:
+  release:
+    # A direct stable publication also emits "published". Listen only once.
+    types: [released]
+  # Exercise the same handoff for an existing release without retagging it.
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Request a refresh of the latest stable APK feed
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          else
+            [[ "$GITHUB_REF" == refs/heads/main ]]
+          fi
+          echo "Requested a stable feed refresh from \`$GITHUB_REF\`." >> "$GITHUB_STEP_SUMMARY"

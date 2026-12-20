@@ -1,7 +1,10 @@
 name: Signed OpenWrt APK feed
 on:
-  release:
-    types: [published, released]
+  # workflow_run uses the default branch, even when the upstream event is a tag.
+  # Never check out the upstream ref or consume artifacts from the trigger.
+  workflow_run:
+    workflows: ["Stable APK release"]
+    types: [completed]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,8 +15,12 @@ concurrency:
 jobs:
   sign:
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'release' && !github.event.release.prerelease)
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        (github.event.workflow_run.event == 'release' ||
+         (github.event.workflow_run.event == 'workflow_dispatch' &&
+          github.event.workflow_run.head_branch == 'main'))))
     runs-on: ubuntu-24.04
     outputs:
       checksums: ${{ steps.manifest.outputs.checksums }}
