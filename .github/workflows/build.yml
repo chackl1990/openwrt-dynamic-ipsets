@@ -48,6 +48,8 @@ jobs:
           python3 tests/dns.py
       - name: Build packages
         run: ./build.sh
+      - name: Test installation and upgrade hooks
+        run: sh tests/install.sh
       - name: Test signed repository with a disposable key
         run: |
           key=$(mktemp)

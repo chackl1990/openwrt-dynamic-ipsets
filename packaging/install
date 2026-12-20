@@ -1,4 +1,9 @@
 #!/bin/sh
 [ -z "$IPKG_INSTROOT" ] || exit 0
-/etc/init.d/dynamic-ipsets enable
-/etc/init.d/dynamic-ipsets restart
+service=/etc/init.d/dynamic-ipsets
+"$service" enable || exit 1
+if [ "$APK_SCRIPT" = post-upgrade ] && "$service" running; then
+	"$service" restart
+else
+	"$service" start
+fi

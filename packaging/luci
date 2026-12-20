@@ -1,4 +1,22 @@
 #!/bin/sh
 [ -z "$IPKG_INSTROOT" ] || exit 0
 rm -f /tmp/luci-indexcache*
-/etc/init.d/rpcd reload
+if [ "$APK_SCRIPT" = post-deinstall ]; then
+	/etc/init.d/rpcd reload
+	exit $?
+fi
+
+# Let apk finish and LuCI send the HTTP response before restarting its servers.
+# Detach all streams so apk never waits for the background job.
+parent=$PPID
+(
+	trap '' HUP
+	while [ -n "$parent" ] && read -r name < "/proc/$parent/comm" 2>/dev/null; do
+		case "$name" in apk|apk-*) sleep 1 ;; *) break ;; esac
+	done
+	sleep 3
+	for service in /etc/init.d/rpcd /etc/init.d/uhttpd; do
+		[ -x "$service" ] && "$service" running || continue
+		"$service" restart || logger -t dynamic-ipsets "Failed to restart $service"
+	done
+) </dev/null >/dev/null 2>&1 &

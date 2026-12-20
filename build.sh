@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-version=${VERSION:-1.0.0-r2}
+version=${VERSION:-1.0.1-r1}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/etc" "$work/ui/www" "$work/service" dist

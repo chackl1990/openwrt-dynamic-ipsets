@@ -8,15 +8,15 @@ The app reads DNS records. Your remote network needs its own DynDNS updater. Any
 
 ## Install over SSH
 
-The signed feed requires the maintainer to complete the **GitHub Pages setup** below. Until the first successful deployment, the download will fail before changing your router.
-
 Run this one-liner as root on OpenWrt 25.12+. It downloads the public signing key from GitHub Pages over HTTPS, verifies the signed index, registers a dedicated feed and installs both packages. Only add the key if you trust this publisher. APK trusts keys in its key directory system-wide.
 
 ```sh
 (set -e; f=https://chackl1990.github.io/openwrt-dynamic-ipsets; k=dynamic-ipsets.pem; i=$f/25.12/packages.adb; mkdir -p /etc/apk/keys /etc/apk/repositories.d; if [ ! -s /etc/apk/keys/$k ]; then d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; wget -T 15 -O "$d/$k" "$f/$k"; wget -T 15 -O "$d/packages.adb" "$i"; apk --keys-dir "$d" verify "$d/packages.adb"; cp "$d/$k" /etc/apk/keys/; fi; echo "$i" > /etc/apk/repositories.d/dynamic-ipsets.list; apk -U add dynamic-ipsets luci-app-dynamic-ipsets)
 ```
 
-**After installation, press Shift + F5 once to fully reload LuCI.** Open **Network → Dynamic IP Sets**. The service starts automatically. Your router also needs its standard OpenWrt feeds for dependencies such as `ucode-mod-socket`.
+**After installing or updating, wait a few seconds, then press Shift + F5 to fully reload LuCI.** Sign in again if prompted and open **Network → Dynamic IP Sets**. The installer clears the LuCI menu cache and restarts running rpcd and uhttpd services after APK finishes. This briefly interrupts web access and may end existing LuCI sessions.
+
+The Dynamic IP Sets service starts automatically. Your router also needs its standard OpenWrt feeds for dependencies such as `ucode-mod-socket`.
 
 If you installed local APKs previously, run the same command once to register both package names with the feed. The command keeps an existing key. A key change will cause signature verification to fail. Verify the change with the maintainer before replacing a trusted key.
 

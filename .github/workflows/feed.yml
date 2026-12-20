@@ -15,6 +15,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'release' && !github.event.release.prerelease)
     runs-on: ubuntu-24.04
+    outputs:
+      checksums: ${{ steps.manifest.outputs.checksums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +51,13 @@ jobs:
           unset APK_PRIVATE_KEY
           sh packaging/feed.sh release site "$key"
           sha256sum site/dynamic-ipsets.pem >> "$GITHUB_STEP_SUMMARY"
+      - name: Record verified feed files
+        id: manifest
+        working-directory: site
+        run: |
+          echo 'checksums<<END' >> "$GITHUB_OUTPUT"
+          sha256sum dynamic-ipsets.pem 25.12/packages.adb 25.12/*.apk >> "$GITHUB_OUTPUT"
+          echo END >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
@@ -65,3 +74,19 @@ jobs:
       - name: Deploy the signed APK repository
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Check published files against the signed feed
+        env:
+          SITE: ${{ steps.deployment.outputs.page_url }}
+          CHECKSUMS: ${{ needs.sign.outputs.checksums }}
+        run: |
+          mkdir -p 25.12
+          while read -r hash path; do
+            for attempt in 1 2 3 4 5; do
+              if curl -fsSL --max-time 25 -o "$path" "${SITE%/}/$path?sha256=$hash" &&
+                 echo "$hash  $path" | sha256sum -c -; then
+                break
+              fi
+              if [ "$attempt" = 5 ]; then exit 1; fi
+              sleep 10
+            done
+          done <<< "$CHECKSUMS"
