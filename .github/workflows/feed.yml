@@ -1,0 +1,67 @@
+name: Signed OpenWrt APK feed
+on:
+  release:
+    types: [published, released]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dynamic-ipsets-pages
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'release' && !github.event.release.prerelease)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the latest stable APK pair and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$tag" -D release -p '*.apk' -p SHA256SUMS
+          echo "Publishing $tag" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build apk-tools 3.0.5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build libssl-dev zlib1g-dev
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://codeload.github.com/alpinelinux/apk-tools/tar.gz/v3.0.5 -o apk.tgz
+          echo '8795712ce02457d29c0beb18f82851b408d1d47f98a0cbbbd33ab5ea496f665d  apk.tgz' | sha256sum -c -
+          tar xzf apk.tgz
+          meson setup apkbuild apk-tools-3.0.5 -Dhelp=disabled -Ddocs=disabled -Dlua=disabled -Dtests=disabled -Dpython=disabled
+          ninja -C apkbuild
+          echo "$RUNNER_TEMP/apkbuild/src" >> "$GITHUB_PATH"
+      - name: Sign and validate packages and index
+        env:
+          APK_PRIVATE_KEY: ${{ secrets.APK_PRIVATE_KEY }}
+        run: |
+          : "${APK_PRIVATE_KEY:?Configure the APK_PRIVATE_KEY Actions secret first}"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$APK_PRIVATE_KEY" > "$key"
+          unset APK_PRIVATE_KEY
+          sh packaging/feed.sh release site "$key"
+          sha256sum site/dynamic-ipsets.pem >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+  deploy:
+    needs: sign
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the signed APK repository
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

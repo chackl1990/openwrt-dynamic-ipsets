@@ -48,6 +48,12 @@ jobs:
           python3 tests/dns.py
       - name: Build packages
         run: ./build.sh
+      - name: Test signed repository with a disposable key
+        run: |
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key"
+          sh packaging/feed.sh dist "$RUNNER_TEMP/test-site" "$key"
       - uses: actions/upload-artifact@v4
         with:
           name: dynamic-ipsets-openwrt-25.12

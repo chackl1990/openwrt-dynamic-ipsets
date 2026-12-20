@@ -6,30 +6,26 @@ For example, you want to reach a service at home from your office. Your office I
 
 The app reads DNS records. Your remote network needs its own DynDNS updater. Anyone sharing an allowed public IP can pass the source check, so keep authentication enabled on the forwarded service.
 
-## Install or update over SSH
+## Install over SSH
 
-Connect to your OpenWrt router as root and paste this single line. It downloads both APKs from the latest stable GitHub release, checks their SHA-256 sums and installs them together.
+The signed feed requires the maintainer to complete the **GitHub Pages setup** below. Until the first successful deployment, the download will fail before changing your router.
+
+Run this one-liner as root on OpenWrt 25.12+. It downloads the public signing key from GitHub Pages over HTTPS, verifies the signed index, registers a dedicated feed and installs both packages. Only add the key if you trust this publisher. APK trusts keys in its key directory system-wide.
 
 ```sh
-(set -e; d=$(mktemp -d /tmp/dynsets.XXXXXX); cd "$d"; get() { wget -T 15 -O "$1" "https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/latest/download/$1" || { echo "Download failed: $1. Installation stopped." >&2; exit 1; }; }; get SHA256SUMS; while read -r hash file; do case "$file" in */*|*[!a-zA-Z0-9._-]*) exit 1;; *.apk) get "$file";; esac; done < SHA256SUMS; sha256sum -c SHA256SUMS; apk add --allow-untrusted ./dynamic-ipsets-*.apk ./luci-app-dynamic-ipsets-*.apk)
+(set -e; f=https://chackl1990.github.io/openwrt-dynamic-ipsets; k=dynamic-ipsets.pem; i=$f/25.12/packages.adb; mkdir -p /etc/apk/keys /etc/apk/repositories.d; if [ ! -s /etc/apk/keys/$k ]; then d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; wget -T 15 -O "$d/$k" "$f/$k"; wget -T 15 -O "$d/packages.adb" "$i"; apk --keys-dir "$d" verify "$d/packages.adb"; cp "$d/$k" /etc/apk/keys/; fi; echo "$i" > /etc/apk/repositories.d/dynamic-ipsets.list; apk -U add dynamic-ipsets luci-app-dynamic-ipsets)
 ```
 
-**After installation, press Shift + F5 once to fully reload LuCI.** Open **Network → Dynamic IP Sets**. The service starts automatically.
+**After installation, press Shift + F5 once to fully reload LuCI.** Open **Network → Dynamic IP Sets**. The service starts automatically. Your router also needs its standard OpenWrt feeds for dependencies such as `ucode-mod-socket`.
 
-The APKs are unsigned. Only run this command if you trust this repository. The checksums verify the downloads. Your router needs access to its OpenWrt package feeds for missing dependencies such as `ucode-mod-socket`.
+If you installed local APKs previously, run the same command once to register both package names with the feed. The command keeps an existing key. A key change will cause signature verification to fail. Verify the change with the maintainer before replacing a trusted key.
 
-### If wget stops at “Connecting”
+## Update
 
-Press **Ctrl+C** if the old command is still running. Test the download on the router without installing anything. OpenWrt's wget uses a 15-second connection/request timeout here. A successful request prints two checksums and exits with status 0.
-
-```sh
-wget -T 15 -O - https://github.com/chackl1990/openwrt-dynamic-ipsets/releases/latest/download/SHA256SUMS; echo "wget exit code: $?"
-```
-
-If GitHub is unreachable from the router, download the latest release ZIP on your computer, extract it and copy both APKs and `SHA256SUMS` to a new directory on the router. Run the following in that directory over SSH:
+Refresh the package lists under **System → Software** in LuCI to see available upgrades, or run this over SSH:
 
 ```sh
-sha256sum -c SHA256SUMS && apk add --allow-untrusted ./dynamic-ipsets-*.apk ./luci-app-dynamic-ipsets-*.apk
+apk -U upgrade dynamic-ipsets luci-app-dynamic-ipsets
 ```
 
 ## Set up DynDNS whitelisting in LuCI
@@ -54,7 +50,7 @@ First disable or delete the affected forwards. Removing a source restriction fro
 Run this one-liner in the router's SSH session:
 
 ```sh
-apk del luci-app-dynamic-ipsets dynamic-ipsets
+apk del luci-app-dynamic-ipsets dynamic-ipsets && rm -f /etc/apk/repositories.d/dynamic-ipsets.list /etc/apk/keys/dynamic-ipsets.pem
 ```
 
 ## Supported entries
@@ -113,3 +109,17 @@ sh tests/firewall.sh /path/to/firewall4
 ```
 
 Tests use host ucode with fs, socket and UCI, isolated UCI files, recording nft and fw4 stubs, two loopback DNS servers and the upstream firewall4 template test harness. They do not exercise a live router, browser or kernel packet path.
+
+## GitHub Pages setup (maintainers only)
+
+From a trusted checkout of `main` on your computer, sign in with GitHub CLI as a repository administrator. With OpenSSL installed, run:
+
+```sh
+sh packaging/setup-pages.sh
+```
+
+The script generates a private key under `~/.config/openwrt-dynamic-ipsets/` if the Actions secret is missing, sets `APK_PRIVATE_KEY`, enables GitHub Pages with GitHub Actions as its source and starts the feed workflow. Keep the key backed up offline. Never commit it or share it in chat. The script reuses an existing secret and refuses to change an existing branch-based Pages site.
+
+The **Signed OpenWrt APK feed** workflow publishes the latest stable release on GitHub Pages. Upload both versioned APKs and their matching `SHA256SUMS` to the release draft before publishing. The workflow verifies the checksums, signs copies of both APKs and the index, then verifies and fetches both packages before deployment. Original GitHub release assets stay unchanged. Compare the public key fingerprint in the run summary with your local fingerprint on first deployment.
+
+For an existing release or a release created by a workflow using `GITHUB_TOKEN`, run the feed workflow manually on `main`. Pre-releases do not replace the stable feed.
