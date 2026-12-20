@@ -43,6 +43,18 @@ apk -U upgrade dynamic-ipsets luci-app-dynamic-ipsets
 
 Both sets carry the comment `trustedext [dyn]`. Use separate forwards for each family. Never enter both names as a comma-separated list or invert the match. Any matching entry in the selected set passes the source check. Other rule conditions still apply. Make sure a second unrestricted rule does not expose the same service. Existing connections may stay open after an address is removed.
 
+## Allow sources by country
+
+Open **Network → Dynamic IP Sets → Edit → Countries**. Select one or more countries, for example **Austria (AT)**, **Germany (DE)** and **Italy (IT)**. Click **Save**, then **Save & Apply**. Check **Live status** for the IPv4 and IPv6 network counts and the last successful download. Use the same family-specific set in the port forward as above.
+
+**Every selected country expands the allowlist.** Any listed network in any selected country can pass, as can any separately entered IP, range or DynDNS address. Leave the address list empty for a country-only set. Leave the country selector empty to restrict access to your individual entries.
+
+The router trusts the aggregated IPverse `country-ip-blocks` data (CC0 1.0), based on regional Internet registry allocations. Registration can differ from physical location. VPNs and proxies can also change the apparent source. Keep authentication enabled.
+
+- The router downloads only selected countries via HTTPS from `raw.githubusercontent.com` using the standard OpenWrt `wget`. Each country is shared across enabled sets and refreshed every 24 hours, independently of DNS TTL.
+- Failed or invalid downloads retry hourly. Cached networks expire 72 hours after the last success. The cache lives in RAM. After a service restart, country networks are absent until downloaded and validated again. Other sources remain eligible.
+- Large lists can contain tens of thousands of prefixes. Check free RAM on small routers, especially when using the same country in multiple firewall sets.
+
 ## Uninstall over SSH
 
 First disable or delete the affected forwards. Removing a source restriction from an enabled forward can expose the service to everyone. Remove all references to the managed sets, then delete the sets in **Network → Dynamic IP Sets** and click **Save & Apply**. This lets the running service remove its firewall definitions.
@@ -65,7 +77,7 @@ apk del luci-app-dynamic-ipsets dynamic-ipsets && rm -f /etc/apk/repositories.d/
 any.dyndns.example
 ```
 
-CIDRs are masked to the network boundary, so `10.0.0.1/24` permits all of `10.0.0.0/24`. Ranges are inclusive. A /0 permits the entire family. Active entries count distinct submitted values before nftables merges intervals. A range counts as one entry.
+CIDRs are masked to the network boundary, so `10.0.0.1/24` permits all of `10.0.0.0/24`. Ranges are inclusive. A /0 permits the entire family. Active entries count submitted values before nftables merges intervals. A range counts as one entry.
 
 ## DNS behavior
 
@@ -105,6 +117,7 @@ Run `./build.sh` with apk-tools 3.0.5 on Linux. Override `VERSION` to build a ne
 ucode tests/model.uc
 sh tests/smoke.sh
 python3 tests/dns.py
+sh tests/countries.sh
 sh tests/firewall.sh /path/to/firewall4
 ```
 

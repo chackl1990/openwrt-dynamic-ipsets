@@ -7,6 +7,11 @@
 'require poll';
 'require validation';
 
+// Country directories available in ipverse/country-ip-blocks.
+const countryCodes = 'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ');
+const regions = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
+const countryName = code => regions ? regions.of(code) + ' (' + code + ')' : code;
+
 function validateEntry(section, value) {
 	if (!value) return true;
 	const parts = value.split(/[-/]/);
@@ -35,16 +40,21 @@ function validateEntry(section, value) {
 function statusPanel(panel) {
 	return fs.read('/var/run/dynamic-ipsets/status.json').then(JSON.parse).then(data => {
 		const rows = [E('tr', { class: 'tr table-titles' },
-			['Set', 'Active entries', 'State', 'DNS name', 'Type', 'Addresses', 'TTL', 'Next attempt', 'Last success', 'Resolver']
+			['Set', 'Active entries', 'State', 'DNS name or country', 'Type', 'Addresses or networks', 'TTL', 'Next attempt', 'Last success', 'Resolver']
 				.map(label => E('th', { class: 'th' }, label)))];
 		for (const [id, set] of Object.entries(data.sets)) {
-			for (const q of set.dns.length ? set.dns : [{}]) {
+			const sources = set.dns.concat((set.countries || []).map(c => ({
+				host: countryName(c.code), country: true, updated: c.updated,
+				addresses: c.v4 || c.v6 ? [c.v4 + ' IPv4', c.v6 + ' IPv6'] : [],
+				error: c.error, server: 'IPverse'
+			})));
+			for (const q of sources.length ? sources : [{}]) {
 				const state = set.error || (!set.enabled ? 'Disabled' :
 					q.error ? q.error + (q.addresses.length ? ' (stale)' : '') :
-					q.host && !q.updated ? 'Resolving' : 'Active');
-				const cells = [id + ' [dyn]', String(set.count), state, q.host, q.family && (q.family === 4 ? 'A' : 'AAAA'),
+					q.host && !q.updated ? (q.country ? 'Downloading' : 'Resolving') : 'Active');
+				const cells = [id + ' [dyn]', String(set.count), state, q.host, q.country ? 'Country' : q.family && (q.family === 4 ? 'A' : 'AAAA'),
 					q.addresses?.join(', '), q.ttl != null && q.ttl + ' s',
-					q.host && q.remaining + ' s', q.updated && new Date(q.updated * 1000).toLocaleString(), q.server];
+					q.remaining != null && q.remaining + ' s', q.updated && new Date(q.updated * 1000).toLocaleString(), q.server];
 				rows.push(E('tr', { class: 'tr' }, cells.map(v =>
 					E('td', { class: 'td' }, [document.createTextNode(v || '—')]))));
 			}
@@ -93,6 +103,16 @@ return view.extend({
 			'Examples: 10.1.0.1, 10.0.0.1/24, 10.0.0.1-10.0.1.253, 2001:db8::/64, any.dyndns.example');
 		o.validate = validateEntry;
 		o.modalonly = true;
+		o = sets.option(form.MultiValue, 'country', 'Countries',
+			'Allow all IPv4 and IPv6 networks registered in any selected country, in addition to the entries above. IPverse lists update daily. Registration may differ from actual location.');
+		o.modalonly = true;
+		o.dropdown_size = 10;
+		o.placeholder = 'No countries selected';
+		for (const code of countryCodes.sort((a, b) => countryName(a).localeCompare(countryName(b), 'en')))
+			o.value(code, countryName(code));
+		o = sets.option(form.DummyValue, '_countries', 'Countries');
+		o.modalonly = false;
+		o.cfgvalue = id => L.toArray(uci.get('dynamic_ipsets', id, 'country')).join(', ') || '—';
 		o = sets.option(form.DummyValue, '_count', 'Entries');
 		o.modalonly = false;
 		o.cfgvalue = id => String(L.toArray(uci.get('dynamic_ipsets', id, 'entry')).length);

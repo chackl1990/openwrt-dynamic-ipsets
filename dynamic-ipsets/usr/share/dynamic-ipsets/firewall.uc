@@ -74,19 +74,37 @@ function apply(batch) {
 function sync(name, target, check) {
 	let values = members(target), data = join(', ', values);
 	let set = 'inet fw4 ' + name;
-	if (target.last === data) {
+	let count = length(values), parts = data ? [data] : [], versions = [];
+	for (let c in target.group?.countries) {
+		let block = c.blocks?.[target.family];
+		if (!block?.count) continue;
+		push(parts, block.data);
+		push(versions, c.expires);
+		count += block.count;
+	}
+	let signature = data + '|' + join(',', versions);
+	if (target.last === signature) {
 		if (!check) return;
+		// Stop reading as soon as nft prints the first element of a large set.
 		let p = popen('nft list set ' + set + ' 2>/dev/null');
-		let output = p?.read('all');
-		if (p?.close() == 0 && !!match(output, /elements\s*=/) == !!length(values))
-			return;
+		let populated = false;
+		while (p) {
+			let line = p.read('line');
+			if (!line) break;
+			if (index(line, 'elements =') >= 0) {
+				populated = true;
+				break;
+			}
+		}
+		let rc = p?.close();
+		if (populated ? count > 0 : rc == 0 && !count) return;
 	}
 	let flush = 'flush set ' + set + '\n';
-	let batch = flush + (data ? 'add element ' + set + ' { ' + data + ' }\n' : '');
+	let batch = flush + (count ? 'add element ' + set + ' { ' + join(', ', parts) + ' }\n' : '');
 	target.ok = apply(batch);
-	target.count = target.ok ? length(values) : 0;
-	target.last = target.ok ? data : null;
-	if (!target.ok && data) apply(flush);
+	target.count = target.ok ? count : 0;
+	target.last = target.ok ? signature : null;
+	if (!target.ok && count) apply(flush);
 }
 
 export { reconcile, members, sync };

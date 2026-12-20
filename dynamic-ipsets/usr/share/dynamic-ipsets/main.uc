@@ -3,7 +3,9 @@ import { writefile, rename, unlink } from 'fs';
 import { parseEntry, expire, update } from './model.uc';
 import { reconcile, sync } from './firewall.uc';
 import { begin, receive } from './dns.uc';
+import { tick } from './countries.uc';
 
+let countries = {};
 const config = 'dynamic_ipsets';
 const statusFile = '/var/run/dynamic-ipsets/status.json';
 let running = true, reload = true, pending = [], cache = {}, groups, targets, options;
@@ -55,6 +57,22 @@ function configure() {
 	});
 	cache = next;
 	let plan = reconcile(db, groups);
+	let selected = {};
+	for (let key, group in groups) {
+		group.countries = [];
+		if (!group.enabled || group.error) continue;
+		let codes = db.get(config, key, 'country') || [];
+		if (type(codes) == 'string') codes = split(codes, / +/);
+		if (length(filter(codes, code => !match(code, /^[A-Z]{2}$/)))) {
+			group.error = 'Invalid country code';
+			continue;
+		}
+		for (let code in codes) {
+			let c = selected[code] ??= countries[code] || { code, due: 0 };
+			if (index(group.countries, c) < 0) push(group.countries, c);
+		}
+	}
+	countries = selected;
 	targets = plan.targets;
 	if (plan.changed) {
 		// A table flush can leave named sets intact. Empty retired sets first
@@ -78,6 +96,10 @@ function publish(t) {
 		}
 		status[key] = {
 			enabled: g.enabled, error, count, names: g.names,
+			countries: map(g.countries, c => ({
+				code: c.code, updated: c.updated, error: c.error,
+				v4: c.blocks?.[4].count || 0, v6: c.blocks?.[6].count || 0
+			})),
 			dns: map(g.queries, q => ({
 				host: q.host, family: q.family, addresses: q.addresses, updated: q.updated,
 				ttl: q.ttl, server: q.server, error: q.error,
@@ -96,7 +118,7 @@ function start(q, server, t) {
 	else update(q, { error: 'DNS unreachable' }, t, options);
 }
 
-let check = 0, report = 0;
+let check = 0, report = 0, download = 0;
 while (running) {
 	if (reload) {
 		reload = false;
@@ -106,6 +128,10 @@ while (running) {
 		check = report = 0;
 	}
 	let t = now(), wait = 1;
+	if (t >= download) {
+		tick(countries, t, statusFile);
+		download = t + 1;
+	}
 	for (let id, q in cache) {
 		expire(q, t, options.grace);
 		if (q.due != null && q.due <= t && length(pending) < 64) {
