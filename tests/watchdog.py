@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as tmp:
     status = root / 'run/status.json'
     for f in Path('dynamic-ipsets/usr/share/dynamic-ipsets').glob('*.uc'):
         text = f.read_text().replace('/etc/config', tmp).replace('/var/run/dynamic-ipsets', tmp + '/run')
-        text = text.replace('sleep(30000)', 'sleep(250)').replace(' < 90)', ' < 2)')
+        text = text.replace('sleep(60000)', 'sleep(250)').replace(' < 90)', ' < 2)')
         text = text.replace('/etc/dynamic-ipsets', tmp + '/trust')
         (root / f.name).write_text(text)
     (root / 'firewall').write_text('config defaults\n')

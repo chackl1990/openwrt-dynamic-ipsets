@@ -37,7 +37,7 @@ exit 0' > fw4
 chmod +x wget nft fw4
 ucode "$root/sign.uc" init
 resign() {
-	ucode "$root/sign.uc" call read | jq '{base,data:(.base|fromjson|.[0]|tojson),confirm:true}' |
+	ucode "$root/sign.uc" call read | jq '{base,data:(.base|fromjson|.[0]|del(.office.country, .disabled.country)|tojson),confirm:true}' |
 		ucode "$root/sign.uc" call save | jq -e .ok
 }
 ucode main.uc &
@@ -50,7 +50,6 @@ grep -q 'other_v6_dyn { 2001:db8::/32 }' batch
 grep -q 'Invalid country data' run/status.json
 grep -q 'Download failed' run/status.json
 if grep -q '0.0.0.0/0' batch; then exit 1; fi
-sed -i '/list country/d' dynamic_ipsets
 echo reconfigure >> batch
 resign
 kill -HUP "$pid"

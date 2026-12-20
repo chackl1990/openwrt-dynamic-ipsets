@@ -1,4 +1,4 @@
-import { guard, inspect, inputs, changed } from './trust.uc';
+import { guard, trusted, changed } from './trust.uc';
 import { cursor } from 'uci';
 import { unlink } from 'fs';
 import { acquire, snapshot, save, transitions } from './status.uc';
@@ -9,7 +9,6 @@ import { localRecords } from './localdns.uc';
 import { tick } from './countries.uc';
 
 let countries = {}, observed = [], blocked = {};
-const config = 'dynamic_ipsets';
 const statusFile = '/var/run/dynamic-ipsets/status.json';
 let lock = acquire(statusFile);
 for (let i = 0; !lock && i < 50; i++) { sleep(100); lock = acquire(statusFile); }
@@ -27,10 +26,9 @@ function now() {
 
 function configure() {
 	let mutex = guard();
-	observed = inputs();
 	let db = cursor('/etc/config', '/var/run/dynamic-ipsets');
-	db.load(config);
-	let verified = inspect(db);
+	let verified = trusted(db);
+	observed = verified.raw;
 	blocked = verified.bad;
 	mutex.close();
 	if (!db.load('firewall')) die('Cannot read UCI configuration');
@@ -152,7 +150,7 @@ let check = 0, report = 0, download = 0, integrity = 0, dirty = true, pendingSta
 while (running) {
 	if (now() >= integrity) {
 		if (!reload && changed(observed)) reload = true;
-		integrity = now() + 3;
+		integrity = now() + 60;
 	}
 	if (reload) {
 		reload = false;
@@ -187,7 +185,7 @@ while (running) {
 			if (target.last != null || t >= check) sync(name, target, t >= check && !(present && target.probe), t);
 			if (target.ok !== ok) dirty = true;
 		}
-		if (t >= check) check = t+5;
+		if (t >= check) check = t+60;
 	}
 	if (dirty) pendingStatus = true;
 	dirty = false;

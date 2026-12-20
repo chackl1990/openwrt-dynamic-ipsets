@@ -27,6 +27,7 @@ cat > "$R/command"
 if grep -q "^get element" "$R/command"; then exit 1; fi
 cat "$R/command" >> "$R/log"' > "$root/nft"
 chmod +x "$root/fw4" "$root/nft"
+sed -i 's/check = t+60/check = t+5/' "$root/main.uc"
 ucode "$root/sign.uc" init
 save_config() {
 	ucode "$root/sign.uc" call read | jq --arg action "$1" '

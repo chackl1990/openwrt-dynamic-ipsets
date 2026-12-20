@@ -34,14 +34,16 @@ apk -U upgrade dynamic-ipsets luci-app-dynamic-ipsets
 
 ## Signed configuration and recovery
 
-**Before upgrading from 1.2.x or earlier, check your existing sets and DNS settings.** The first upgrade trusts the installed configuration and signs it automatically. This version changes LuCI permissions, so rpcd restarts once and you may need to sign in again.
+**Before upgrading from 1.2.x or earlier, check your existing sets and DNS settings.** The first upgrade trusts the installed configuration and signs it automatically. Upgrading to 1.3.1 from 1.3.0 also changes LuCI permissions, so rpcd restarts once and you may need to sign in again.
 
 The router generates its own Ed25519 key pair with OpenWrt's `usign`. These keys are separate from the public APK feed key. Each signature covers a named UCI section, including its type and all static options. This includes DNS names, addresses, ranges, selected country codes, enabled state, description and failure policy. Global DNS settings have a separate signature. Resolved addresses, DNS TTLs and downloaded country networks remain dynamic.
 
-Edit the configuration in **Network → Dynamic IP Sets**. The modal **Save** keeps edits in the page until **Save & Apply** validates, signs and commits them through the app's write-authorized RPC method. The app rejects stale edits. Direct SSH or UCI edits do not create signatures.
+Edit the configuration in **Network → Dynamic IP Sets**. **Save** stages changes in LuCI. The pending changes indicator at the top right shows them, including an automatically generated `approval` value. Use **Revert** to discard them or **Save & Apply** to commit. The app signs edited sections when you save and activates the signatures only if the committed configuration matches the signed draft. Direct SSH or UCI edits do not create signatures. Draft signatures live in RAM until Apply or reboot. LuCI's automatic rollback can restore the previous signed configuration for 90 seconds after a normal commit.
+
+**Live status** loads once when you open the page. Select **Refresh status** to read the latest router snapshot. Times and warnings reflect that snapshot. DNS refreshes and firewall updates continue in the background.
 
 - A missing or invalid set signature blocks both address families of the affected set. Invalid global settings block every set. This takes precedence over **Allow all**, including watchdog takeover.
-- The worker checks for file changes about every three seconds and verifies signatures on startup and configuration reload. A detected failure stays blocked across restarts even if the old configuration is copied back.
+- The worker verifies signatures at startup and when signed configuration, keys, signatures or block records change. LuCI Apply triggers a reload. Unchanged reloads and opening the page skip verification. The worker also compares files every 60 seconds, so changes outside LuCI can take up to a minute to detect. A detected failure stays blocked across restarts even if the old configuration is copied back.
 - On a signature warning, reload the page, correct the settings and click **Save & Apply**. Review the proposed configuration and any deletions before choosing **Confirm and re-sign**. Restore missing keys from a trusted backup. Do not approve unexpected changes.
 
 **Protect your backups.** The sysupgrade backup includes `/etc/dynamic-ipsets/` with the private key, public key, signatures and any active block record. Restore it together with `/etc/config/dynamic_ipsets`. The key directory stays on the router after uninstall. Keep backups private.
@@ -88,7 +90,7 @@ The service removes the fallback as soon as normal results return. **Live status
 
 ### Worker watchdog
 
-A separate procd instance checks the worker heartbeat every 30 seconds. After at least 90 seconds without a heartbeat it requests a worker restart. If the worker has not recovered by the next check, the watchdog takes over the managed sets once the worker releases its lock. This service failure follows its own timer, independent of DNS and country retention.
+A separate procd instance checks the worker heartbeat every 60 seconds. After at least 90 seconds without a heartbeat it requests a worker restart. If the worker has not recovered by the next check, the watchdog takes over the managed sets once the worker releases its lock. This service failure follows its own timer, independent of DNS and country retention.
 
 The watchdog permits Allow all only for a previously populated family with unchanged sources and explicit Allow all still enabled. Otherwise it empties the managed set. A normal service stop flushes both families. The watchdog needs working procd, UCI and nftables. If the firewall cannot accept updates, previous kernel entries may persist.
 
@@ -137,7 +139,7 @@ A successful answer replaces the entire previous address list for that family. A
 
 ## Firewall lifecycle
 
-The daemon owns named UCI sections such as `dips_trustedext_v4_dyn` with the matching name and comment. Keep those reserved for the app. It uses `src_net` interval sets. Leave their firewall entries empty and do not edit the generated definitions manually. Definition changes require a firewall reload. Address updates use an atomic nft batch per set. Every five seconds the service checks for sets emptied by a firewall reload and restores them from memory.
+The daemon owns named UCI sections such as `dips_trustedext_v4_dyn` with the matching name and comment. Keep those reserved for the app. It uses `src_net` interval sets. Leave their firewall entries empty and do not edit the generated definitions manually. Definition changes require a firewall reload. Address updates use an atomic nft batch per set. Every 60 seconds the service checks for sets emptied by a firewall reload and restores them from memory.
 
 Disabled and empty sets remain defined with no members. At boot the definitions start empty until populated. Deleting a referenced set is blocked by LuCI. If the app configuration is removed externally, the daemon keeps any referenced managed definition empty. Remove references before deleting sets. Delete unused sets in LuCI before uninstalling. A normal service stop flushes members. If the daemon crashes, kernel entries can persist until procd restarts it. Monitor service and firewall errors.
 

@@ -1,7 +1,7 @@
 import { cursor } from 'uci';
 import { mkdir, chmod, stat, readfile, writefile, unlink, stdin } from 'fs';
 import { root, run, config, pub, signatures, locked, guard, atomic, sections,
-	message, verify, inspect } from './trust.uc';
+	message, verify, inspect, review, remember, baseline, inputs } from './trust.uc';
 import { parseEntry, referenced } from './model.uc';
 
 const pkg = 'dynamic_ipsets';
@@ -16,7 +16,7 @@ function validate(data) {
 		let global = key == 'global';
 		check(match(key, /^[a-z][a-z0-9_]{0,20}$/) && type(s) == 'object' &&
 			s['.type'] == (global ? 'settings' : 'set'), 'Invalid section');
-		let fields = global ? ['primary','backup','timeout','retry','grace','mode','minutes'] :
+		let fields = global ? ['primary','backup','timeout','retry','grace','mode','minutes','approval'] :
 			['enabled','description','failure_policy','entry','country'];
 		for (let k, v in s) {
 			if (k == '.type') continue;
@@ -39,7 +39,7 @@ function validate(data) {
 	}
 }
 
-function sign(data, prior) {
+function sign(data, prior, draft) {
 	let result = {};
 	for (let key, item in data) {
 		let text = message(key, item);
@@ -51,7 +51,10 @@ function sign(data, prior) {
 			system(['usign', '-S', '-s', root + '/private', '-m', run + '/message', '-x', run + '/signature']) == 0,
 			'Signing failed');
 		result[key] = readfile(run + '/signature');
-		check(verify(key, item, result[key]), 'Key verification failed');
+		if (draft) {
+			unlink(run + '/message');
+			unlink(run + '/signature');
+		} else check(verify(key, item, result[key]), 'Key verification failed');
 	}
 	return sprintf('%J', result);
 }
@@ -80,7 +83,7 @@ function stage(data) {
 }
 
 function request() {
-	if (ARGV[0] == 'list') return { read: {}, save: { base: '', data: '', confirm: false } };
+	if (ARGV[0] == 'list') return { read: {}, save: { base: '', data: '', confirm: false, draft: false } };
 	let req = ARGV[0] == 'call' && ARGV[1] == 'save' ? json(stdin.read('all')) : null;
 	mkdir(run, 0700);
 	let mutex = guard();
@@ -97,13 +100,21 @@ function request() {
 		return { ok: true };
 	}
 	check(ARGV[0] == 'call', 'Invalid request');
-	let old = inspect(db);
+	let old = review(db);
+	if (ARGV[1] == 'save' && readfile(baseline) !== sprintf('%J', inputs()))
+		old = inspect(db);
 	let base = sprintf('%J', [old.data, sort(keys(old.bad))]);
 	if (ARGV[1] == 'read') return { base };
 	check(ARGV[1] == 'save', 'Invalid method');
 	check(req.base === base, 'Configuration changed. Reload and review it again.');
 	check(!length(old.bad) || req.confirm === true, 'Explicit recovery confirmation required');
-	let next = stage(json(req.data));
+	let data = json(req.data), token;
+	if (req.draft) {
+		token = trim(readfile('/proc/sys/kernel/random/uuid'));
+		check(length(token) == 36, 'Cannot create approval');
+		data.global.approval = token;
+	}
+	let next = stage(data);
 	check(db.load('firewall'), 'Cannot read firewall');
 	db.foreach('firewall', null, rule => {
 		if (!rule.ipset) return;
@@ -112,7 +123,11 @@ function request() {
 				for (let af in [4, 6])
 					check(!referenced(rule, key + '_v' + af + '_dyn'), 'Remove the firewall reference first');
 	});
-	let signed = sign(next.parsed, old);
+	let signed = sign(next.parsed, old, req.draft);
+	if (req.draft) {
+		remember(token, signed, old);
+		return { ok: true, approval: token };
+	}
 	if (readfile(config) !== next.text) atomic(config, next.text);
 	if (readfile(signatures) !== signed) atomic(signatures, signed);
 	unlink(locked);

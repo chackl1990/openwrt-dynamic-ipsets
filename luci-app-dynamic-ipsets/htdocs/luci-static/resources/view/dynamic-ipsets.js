@@ -5,7 +5,6 @@
 'require uci';
 'require ui';
 'require fs';
-'require poll';
 'require validation';
 
 // Country directories available in ipverse/country-ip-blocks.
@@ -13,9 +12,10 @@ const countryCodes = 'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD B
 const regions = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
 const countryName = code => regions ? regions.of(code) + ' (' + code + ')' : code;
 
+const pkg = 'dynamic_ipsets';
 const readConfig = rpc.declare({ object: 'dynamic-ipsets', method: 'read', reject: true });
 const saveConfig = rpc.declare({
-	object: 'dynamic-ipsets', method: 'save', params: ['base', 'data', 'confirm'], reject: true
+	object: 'dynamic-ipsets', method: 'save', params: ['base', 'data', 'confirm', 'draft'], reject: true
 });
 
 function warning(blocked) {
@@ -54,11 +54,6 @@ function statusPanel(panel) {
 	return fs.read('/var/run/dynamic-ipsets/status.json').then(JSON.parse).then(data => {
 		const alerts = data.blocked?.length ? [warning(data.blocked)] : [];
 
-		if (panel.timestamp !== data.timestamp) {
-			panel.timestamp = data.timestamp;
-			panel.snapshotTime = Date.now();
-		}
-		const age = Math.max(0, Math.floor((Date.now() - panel.snapshotTime) / 1000));
 		const rows = [E('tr', { class: 'tr table-titles' },
 			['Set', 'Active entries', 'State', 'DNS name or country', 'Type', 'Addresses or networks', 'TTL', 'Next attempt', 'Last success', 'Resolver']
 				.map(label => E('th', { class: 'th' }, label)))];
@@ -83,7 +78,7 @@ function statusPanel(panel) {
 					q.family && !q.addresses.length ? 'No records' : 'Active');
 				const cells = [id + ' [dyn]', String(set.count), state, q.host, q.country ? 'Country' : q.family && (q.family === 4 ? 'A' : 'AAAA'),
 					q.addresses?.join(', '), q.ttl != null && q.ttl + ' s',
-					q.onReload ? 'On config change' : q.remaining != null && Math.max(0, q.remaining - age) + ' s', q.updated && new Date(q.updated * 1000).toLocaleString(), q.server];
+					q.onReload ? 'On config change' : q.remaining != null && q.remaining + ' s', q.updated && new Date(q.updated * 1000).toLocaleString(), q.server];
 				rows.push(E('tr', { class: 'tr' }, cells.map(v =>
 					E('td', { class: 'td' }, [document.createTextNode(v || '—')]))));
 			}
@@ -95,14 +90,12 @@ function statusPanel(panel) {
 
 return view.extend({
 	load() {
-		return Promise.all([readConfig(), uci.load('firewall')]);
+		return Promise.all([readConfig(), uci.load('firewall'), uci.load(pkg)]);
 	},
 
-	handleSave: null,
-	handleReset() { window.location.reload(); },
-
-	async handleSaveApply() {
-		await this.editor.save();
+	// Grid modals share the JSON map. Stage the reviewed edits through
+	// rpcd so the standard LuCI change counter, Apply and Revert own them.
+	async stage() {
 		const data = Object.create(null);
 		for (const section of this.editor.data.sections('json')) {
 			const item = data[section['.name']] = { '.type': section['.type'] };
@@ -111,31 +104,50 @@ return view.extend({
 				    (!Array.isArray(section[key]) || section[key].length))
 					item[key] = section[key];
 		}
-		const submit = async confirmed => {
-			try {
-				const result = await saveConfig(this.base, JSON.stringify(data), confirmed);
-				if (!result.ok) throw new Error(result.error || 'Signing failed');
-				window.location.reload();
-			} catch (e) {
-				ui.addNotification(null, E('p', {}, [document.createTextNode(e.message)]));
-			}
-		};
-		if (!this.blocked.length) return submit(false);
-		ui.showModal('Review and re-sign configuration', [
-			warning(this.blocked),
-			E('p', {}, 'Check every set, failure policy and DNS server below. Confirming authorizes this entire configuration, including deletions.'),
-			E('pre', { style: 'max-height:45vh;overflow:auto' }, [document.createTextNode(JSON.stringify(data, null, 2))]),
-			E('div', { class: 'right' }, [
-				E('button', { class: 'btn', click: ui.hideModal }, 'Cancel'), ' ',
-				E('button', { class: 'btn cbi-button-negative', click: () => { ui.hideModal(); return submit(true); } }, 'Confirm and re-sign')
-			])
-		]);
+		const changes = [];
+		for (const section of uci.sections(pkg)) {
+			const id = section['.name'];
+			if (!data[id]) changes.push(() => uci.remove(pkg, id));
+			else for (const key of Object.keys(section))
+				if (!key.startsWith('.') && key !== 'approval' && !(key in data[id]))
+					changes.push(() => uci.unset(pkg, id, key));
+		}
+		for (const [id, item] of Object.entries(data)) {
+			if (!uci.get(pkg, id)) changes.push(() => uci.add(pkg, item['.type'], id));
+			for (const [key, value] of Object.entries(item))
+				if (key !== '.type' && key !== 'approval' &&
+				    JSON.stringify(uci.get(pkg, id, key)) !== JSON.stringify(value))
+					changes.push(() => uci.set(pkg, id, key, value));
+		}
+		if (!changes.length && (!this.blocked.length || this.confirmed)) return;
+		if (this.blocked.length) await this.confirmRecovery(data);
+		const result = await saveConfig(this.base, JSON.stringify(data), !!this.blocked.length, true);
+		if (!result.ok || !result.approval) throw new Error(result.error || 'Signing failed');
+		for (const change of changes) change();
+		uci.set(pkg, 'global', 'approval', result.approval);
+		await uci.save();
+		this.confirmed = true;
+	},
+
+	confirmRecovery(data) {
+		return new Promise((resolve, reject) => {
+			ui.showModal('Review and re-sign configuration', [
+				warning(this.blocked),
+				E('p', {}, 'Check every set, failure policy and DNS server below. Confirming authorizes this entire configuration, including deletions.'),
+				E('pre', { style: 'max-height:45vh;overflow:auto' }, [document.createTextNode(JSON.stringify(data, null, 2))]),
+				E('div', { class: 'right' }, [
+					E('button', { class: 'btn', click: () => { ui.hideModal(); reject(new Error('Cancelled')); } }, 'Cancel'), ' ',
+					E('button', { class: 'btn cbi-button-negative', click: () => { ui.hideModal(); resolve(); } }, 'Confirm and re-sign')
+				])
+			]);
+		});
 	},
 
 	render([response]) {
 		if (!response.base) throw new Error('Cannot read signed configuration');
 		this.base = response.base;
-		const [config, blocked] = JSON.parse(response.base);
+		const [, blocked] = JSON.parse(response.base);
+		const config = Object.fromEntries(JSON.parse(JSON.stringify(uci.sections(pkg))).map(s => [s['.name'], s]));
 		this.blocked = blocked;
 		const model = { settings: [{ ...config.global, '.name': 'global' }], set: [] };
 		for (const [name, values] of Object.entries(config))
@@ -143,6 +155,10 @@ return view.extend({
 				model.set.push({ ...values, '.name': name });
 		const m = this.editor = new form.JSONMap(model, 'Dynamic IP Sets',
 			'After Save & Apply, select the matching _v4_dyn or _v6_dyn set under Firewall → Port Forwards → Advanced Settings → Use ipset. Empty and disabled sets match no sources.');
+		m.data.save = () => this.stage().catch(e => {
+			ui.addNotification(null, E('p', {}, [document.createTextNode(e.message)]));
+			throw e;
+		});
 		m.readonly = L.hasViewPermission() === false;
 		const sets = m.section(form.GridSection, 'set', 'Source sets',
 			'Use 1–21 lowercase letters, digits or underscores, starting with a letter.');
@@ -221,8 +237,8 @@ return view.extend({
 		field('minutes', 'Interval (whole minutes)', '5', 'and(uinteger,range(1,525600))').depends('mode', 'custom');
 
 		const panel = E('div', { style: 'overflow-x:auto' });
-		poll.add(() => statusPanel(panel), 3);
+		const refresh = E('button', { type: 'button', class: 'btn', click: () => statusPanel(panel) }, 'Refresh status');
 		return Promise.all([m.render(), statusPanel(panel)]).then(([formNode]) =>
-			E('div', {}, [...(blocked.length ? [warning(blocked)] : []), formNode, E('h3', {}, 'Live status'), panel]));
+			E('div', {}, [...(blocked.length ? [warning(blocked)] : []), formNode, E('h3', {}, 'Live status'), refresh, panel]));
 	}
 });

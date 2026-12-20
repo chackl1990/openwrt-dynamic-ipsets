@@ -1,4 +1,4 @@
-import { guard, inspect } from './trust.uc';
+import { guard, trusted } from './trust.uc';
 import { cursor } from 'uci';
 import { unlink } from 'fs';
 import { emergency } from './firewall.uc';
@@ -17,8 +17,7 @@ function takeover(stop) {
 	if (!stop && clock(true)[0] - (old.heartbeat ?? started) < 90) return true;
 	let db = cursor('/etc/config', '/var/run/dynamic-ipsets');
 	let mutex = guard();
-	db.load('dynamic_ipsets');
-	let trust = stop ? { bad: {}, data: {} } : inspect(db);
+	let trust = stop ? { bad: {}, data: {} } : trusted(db);
 	if (!db.load('firewall')) return false;
 	let sets = {};
 	db.foreach('firewall', 'ipset', rule => {
@@ -58,7 +57,7 @@ if (ARGV[0] == 'stop') {
 
 let attempted = null;
 while (running) {
-	sleep(30000);
+	sleep(60000);
 	if (!running) break;
 	let heartbeat = snapshot(path).heartbeat ?? started;
 	if (clock(true)[0] - heartbeat < 90) {
