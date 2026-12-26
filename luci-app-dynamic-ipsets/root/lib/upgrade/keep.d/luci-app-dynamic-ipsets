@@ -1,0 +1,2 @@
+/etc/init.d/dynamic-ipsets-restore
+/etc/rc.d/S99dynamic-ipsets-restore

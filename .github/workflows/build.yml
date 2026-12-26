@@ -43,6 +43,8 @@ jobs:
           node --check luci-app-dynamic-ipsets/htdocs/luci-static/resources/view/dynamic-ipsets.js
           find luci-app-dynamic-ipsets -name '*.json' -exec jq empty {} +
           ucode -c -o "$RUNNER_TEMP/service.uc" dynamic-ipsets/usr/share/dynamic-ipsets/main.uc
+          node tests/asu.js
+          sh tests/restore.sh
           ucode tests/model.uc
           sh tests/smoke.sh
           sh tests/firewall.sh "$RUNNER_TEMP/firewall4"

@@ -1,0 +1,46 @@
+#!/bin/sh /etc/rc.common
+# Dynamic IP Sets — restore third-party packages after Attended Sysupgrade.
+# LuCI excludes these two packages from the public image build. Sysupgrade
+# keeps this boot hook, its S99 link, the signed configuration, repository
+# URL and trusted public key. No credentials or keys are fetched at boot.
+# Normal boots do nothing. Removing the LuCI app removes this hook.
+START=99
+
+boot() {
+	# Avoid loading apk on normal boots. Never block boot waiting for WAN,
+	# DNS or the correct clock (HTTPS can fail before NTP synchronizes).
+	[ -x /etc/init.d/dynamic-ipsets ] && [ -f /www/luci-static/resources/view/dynamic-ipsets.js ] && return 0
+	(
+		restore_packages
+	) </dev/null >/dev/null 2>&1 &
+}
+
+restore_packages() {
+	local tag=dynamic-ipsets-restore delay file
+	for file in /etc/config/dynamic_ipsets /etc/dynamic-ipsets/private \
+		/etc/dynamic-ipsets/public /etc/dynamic-ipsets/signatures.json \
+		/etc/apk/keys/dynamic-ipsets.pem /etc/apk/repositories.d/dynamic-ipsets.list
+	do
+		if [ ! -s "$file" ]; then
+			logger -t "$tag" "Missing $file in backup. Automatic installation stopped."
+			return 1
+		fi
+	done
+
+	# Use apk's normal signature checks. Never bootstrap a new signing key,
+	# replace the saved configuration or relax the firewall on failure.
+	for delay in 10 20 30 60 120 300 600 1200 1800; do
+		sleep "$delay"
+		[ -x /etc/init.d/dynamic-ipsets-restore ] || return 0
+		if apk info --installed dynamic-ipsets luci-app-dynamic-ipsets; then
+			return 0
+		fi
+		if apk -U add dynamic-ipsets luci-app-dynamic-ipsets; then
+			logger -t "$tag" 'Restored Dynamic IP Sets and LuCI from the signed feed.'
+			return 0
+		fi
+		logger -t "$tag" 'Signed package installation failed. Check WAN, DNS, clock and APK feeds.'
+	done
+	logger -t "$tag" 'Automatic retries exhausted. Retry on next boot or run apk -U add dynamic-ipsets luci-app-dynamic-ipsets.'
+	return 1
+}

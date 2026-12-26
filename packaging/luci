@@ -1,10 +1,20 @@
 #!/bin/sh
 [ -z "$IPKG_INSTROOT" ] || exit 0
 rm -f /tmp/luci-indexcache*
+# Keep a standalone boot hook in sysupgrade backups. The installed package
+# itself is absent on first boot, so refresh this independent copy on upgrade.
+restore=/etc/init.d/dynamic-ipsets-restore
 if [ "$APK_SCRIPT" = post-deinstall ]; then
+	[ ! -x "$restore" ] || "$restore" disable
+	rm -f "$restore"
 	/etc/init.d/rpcd reload
 	exit $?
 fi
+
+cp /usr/share/dynamic-ipsets/restore.init "$restore.new" &&
+	chmod 755 "$restore.new" &&
+	mv -f "$restore.new" "$restore" &&
+	"$restore" enable || exit 1
 
 if [ "$APK_SCRIPT" = post-upgrade ]; then
 	old=/var/run/dynamic-ipsets-acl.previous

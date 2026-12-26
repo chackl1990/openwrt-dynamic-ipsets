@@ -11,7 +11,8 @@ extract_hook() {
 		$1 == hook { active=1; next }
 		active && !/^    / { exit }
 		active { print substr($0, 5) }
-	' "$root/dump" | sed -e "s|/etc/init.d/|$root/|g" \
+	' "$root/dump" | sed -e "s|/usr/share/dynamic-ipsets/restore.init|$root/restore.init|g" \
+		-e "s|/etc/init.d/|$root/|g" \
 		-e "s|/usr/bin/ucode /usr/share/dynamic-ipsets/sign.uc|$root/bootstrap|g" \
 		-e "s|/var/run/dynamic-ipsets-acl.previous|$root/previous|g" \
 		-e "s|/usr/share/rpcd/acl.d/luci-app-dynamic-ipsets.json|$root/acl|g" \
@@ -23,6 +24,10 @@ extract_hook() {
 echo '#!/bin/sh
 echo "$1" >> "$root/migration"' > "$root/bootstrap"
 chmod +x "$root/bootstrap"
+cat > "$root/restore.init" <<'STUB'
+#!/bin/sh
+echo "$1" >> "$root/restore-actions"
+STUB
 for service in dynamic-ipsets rpcd uhttpd; do
 	cat > "$root/$service" <<'STUB'
 #!/bin/sh
@@ -97,4 +102,9 @@ rm "$root/dynamic-ipsets.up"
 sh "$root/backend"
 test "$(tail -1 "$root/log")" = 'dynamic-ipsets start'
 test "$(grep -c '^init$' "$root/migration")" = 2
+test "$(grep -c '^enable$' "$root/restore-actions")" = 5
+extract_hook "dist/luci-app-dynamic-ipsets-$version.apk" post-deinstall uninstall
+APK_SCRIPT=post-deinstall sh "$root/uninstall"
+test "$(tail -1 "$root/restore-actions")" = disable
+test ! -e "$root/dynamic-ipsets-restore"
 echo 'APK install and upgrade hooks passed'

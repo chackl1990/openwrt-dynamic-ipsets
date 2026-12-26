@@ -1,1 +1,4 @@
+/etc/config/dynamic_ipsets
 /etc/dynamic-ipsets/
+/etc/apk/keys/dynamic-ipsets.pem
+/etc/apk/repositories.d/dynamic-ipsets.list
